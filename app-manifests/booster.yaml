@@ -1,0 +1,56 @@
+# Optional: plan B. Reads nodes, leases, NodeClaims and Pods; writes WebApp.spec.boost and its own Lease.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: booster, namespace: web}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: lab-booster}
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, list, watch]}
+  - {apiGroups: [karpenter.sh], resources: [nodeclaims], verbs: [get, list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: lab-booster}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab-booster}
+subjects: [{kind: ServiceAccount, name: booster, namespace: web}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: booster, namespace: web}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, list, watch]}
+  - {apiGroups: [demo.lab], resources: [webapps], verbs: [get, patch]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, create, update, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: booster, namespace: web}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: booster}
+subjects: [{kind: ServiceAccount, name: booster, namespace: web}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: booster, namespace: web}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: booster}}
+  template:
+    metadata: {labels: {app: booster}, annotations: {sidecar.istio.io/inject: "false"}}
+    spec:
+      serviceAccountName: booster
+      nodeSelector: {zonal.lab/pool: system}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: booster}}}
+      containers:
+        - name: booster
+          image: ${IMAGE}:tools
+          args: [booster]
+          env: [{name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}]
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: [ALL]}}

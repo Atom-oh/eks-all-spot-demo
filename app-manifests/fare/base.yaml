@@ -1,0 +1,49 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: fare, labels: {istio-injection: enabled}}
+---
+# Pod Identity gives each of these exactly one small IAM role (terraform/cluster/fare.tf).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: app, namespace: fare}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: load, namespace: fare}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: guard, namespace: fare}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: gate, namespace: fare}
+---
+# Nothing in this namespace may leave the VPC except for DynamoDB (through the gateway endpoint) and, for the
+# controller, the queue. 169.254.170.23 is the Pod Identity agent of the node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: inside-only, namespace: fare}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {}}]
+    - to: [{ipBlock: {cidr: "${CIDR_A}"}}, {ipBlock: {cidr: "${CIDR_B}"}}, {ipBlock: {cidr: "${CIDR_C}"}}]
+      ports: [{port: 443}]
+    - to: [{ipBlock: {cidr: 169.254.170.23/32}}]
+      ports: [{port: 80}]
+    - to: [${DDB_BLOCKS}]
+      ports: [{port: 443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: guard-queue, namespace: fare}
+spec:
+  podSelector: {matchLabels: {app: guard}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443}]

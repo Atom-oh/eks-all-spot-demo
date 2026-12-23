@@ -1,0 +1,27 @@
+# Optional: outside signal. Live feeds are only recorded; only the sources in SCALE_SOURCES may add Pods.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: collector, namespace: signals}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: collector}}
+  template:
+    metadata: {labels: {app: collector}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: collector
+          image: ${IMAGE}:tools
+          args: [collector]
+          env:
+            - {name: SOURCES, value: "hackernews,bluesky,x-replay,threads-replay"}
+            - {name: SCALE_SOURCES, value: "x-replay"}
+            - {name: KEYWORDS, value: "aws,kubernetes"}
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: fixtures, mountPath: /fixtures}]
+      volumes: [{name: fixtures, configMap: {name: fixtures}}]

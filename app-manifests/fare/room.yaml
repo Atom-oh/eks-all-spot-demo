@@ -1,0 +1,24 @@
+# Only for measuring "there is free space": one tiny Pod per zone that keeps an extra On-Demand node alive. Normally 0.
+# The bench freezes node consolidation meanwhile, or Karpenter would use the free space to save a Spot node.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: room, namespace: fare}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: room}}
+  template:
+    metadata: {labels: {app: room}, annotations: {sidecar.istio.io/inject: "false"}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      nodeSelector: {zonal.lab/pool: app, karpenter.sh/capacity-type: on-demand}
+      tolerations: [{key: zonal.lab/app, operator: Exists, effect: NoSchedule}]
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: room}}}
+      containers:
+        - name: hold
+          image: ${IMAGE}:${TOOLS_TAG}
+          args: [load]
+          env: [{name: OPS_LISTEN, value: ":9100"}]
+          resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

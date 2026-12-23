@@ -1,0 +1,60 @@
+# The reclaim controller. Two replicas, one leader, on the On-Demand system nodes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: lab-guard}
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch, patch]}
+  - {apiGroups: [karpenter.sh], resources: [nodepools], resourceNames: [app], verbs: [get, patch]}
+  - {apiGroups: [karpenter.sh], resources: [nodeclaims], verbs: [delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: lab-guard}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab-guard}
+subjects: [{kind: ServiceAccount, name: guard, namespace: fare}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: guard, namespace: fare}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, patch, delete]}
+  - {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, list, patch]}
+  - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get, update]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, create, update, patch]}
+  - {apiGroups: [demo.lab], resources: [fareapps], verbs: [get, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: guard, namespace: fare}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: guard}
+subjects: [{kind: ServiceAccount, name: guard, namespace: fare}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: guard, namespace: fare}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: guard}}
+  template:
+    metadata: {labels: {app: guard}, annotations: {sidecar.istio.io/inject: "false"}}
+    spec:
+      serviceAccountName: guard
+      nodeSelector: {zonal.lab/pool: system}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: guard}}}
+      containers:
+        - name: guard
+          image: ${IMAGE}:${TOOLS_TAG}
+          args: [guard]
+          env:
+            - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: APP, value: fare}
+            - {name: QUEUE_URL, value: "${GUARD_QUEUE_URL}"}
+            # how long the longest request of each service takes: the last moment to move a Pod follows from it
+            - {name: LONGEST_QUERY, value: 50s}
+            - {name: LONGEST_BOOK, value: 3s}
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 100m, memory: 96Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

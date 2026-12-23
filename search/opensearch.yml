@@ -1,0 +1,32 @@
+cluster.name: offers
+node.name: ${POD}
+node.roles: ${ROLES}
+network.host: 0.0.0.0
+network.publish_host: ${POD_IP}
+discovery.seed_hosts: [data]
+cluster.initial_cluster_manager_nodes: [data-a-0, data-b-0, data-c-0]   # read only when the cluster is born
+
+# Everything OpenSearch confirms is in S3 before the answer: segments, translog and cluster state.
+node.attr.remote_store.segment.repository: remote
+node.attr.remote_store.translog.repository: remote
+node.attr.remote_store.state.repository: remote
+node.attr.remote_store.repository.remote.type: s3
+node.attr.remote_store.repository.remote.settings.bucket: ${BUCKET}
+node.attr.remote_store.repository.remote.settings.region: ${AWS_REGION}
+node.attr.remote_store.repository.remote.settings.base_path: offers
+cluster.remote_store.state.enabled: true
+
+# A search without search replicas goes to the primaries and write replicas. The default (true) fails instead.
+cluster.routing.search_replica.strict: false
+
+plugins.security.allow_default_init_securityindex: true
+plugins.security.authcz.admin_dn: ["CN=admin,O=zonal-spot-lab"]
+plugins.security.nodes_dn: ["CN=node,O=zonal-spot-lab"]
+plugins.security.ssl.transport.pemcert_filepath: tls/tls.crt
+plugins.security.ssl.transport.pemkey_filepath: tls/tls.key
+plugins.security.ssl.transport.pemtrustedcas_filepath: tls/ca.crt
+plugins.security.ssl.transport.enforce_hostname_verification: false   # Pod addresses change; nodes_dn decides who may join
+plugins.security.ssl.http.enabled: true
+plugins.security.ssl.http.pemcert_filepath: tls/tls.crt
+plugins.security.ssl.http.pemkey_filepath: tls/tls.key
+plugins.security.ssl.http.pemtrustedcas_filepath: tls/ca.crt

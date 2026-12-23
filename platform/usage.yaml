@@ -1,0 +1,61 @@
+# Records only: what containers and nodes really use. A Prometheus of its own, so that the one behind the scaling signals
+# stays as it is. One Pod reads each kubelet every 15 s and keeps a handful of series.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: usage, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: lab-usage}
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [nodes/metrics], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: lab-usage}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab-usage}
+subjects: [{kind: ServiceAccount, name: usage, namespace: monitoring}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: usage, namespace: monitoring}
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 15s, scrape_timeout: 10s}
+    scrape_configs:
+      - job_name: cadvisor
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        authorization: {credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token}
+        tls_config: {ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt}
+        kubernetes_sd_configs: [{role: node}]
+        relabel_configs:
+          - {source_labels: [__meta_kubernetes_node_label_zonal_lab_pool], target_label: pool}
+          - {source_labels: [__meta_kubernetes_node_label_topology_kubernetes_io_zone], target_label: zone}
+        metric_relabel_configs:
+          - {source_labels: [__name__, namespace, container, id], separator: ";", regex: "machine_cpu_cores;.*|container_cpu_usage_seconds_total;;;/|container_(cpu_usage_seconds_total|cpu_cfs_periods_total|cpu_cfs_throttled_periods_total|memory_working_set_bytes);(fare|search);.+;.*", action: keep}
+          - {regex: "id|image|name|boot_id|machine_id|system_uuid|cpu", action: labeldrop}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: usage, namespace: monitoring}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: usage}}
+  template:
+    metadata: {labels: {app: usage}}
+    spec:
+      serviceAccountName: usage
+      nodeSelector: {zonal.lab/pool: system}
+      securityContext: {runAsUser: 65534, runAsNonRoot: true, fsGroup: 65534}
+      containers:
+        - name: prometheus
+          image: quay.io/prometheus/prometheus:v3.17.0
+          args: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/data, --storage.tsdb.retention.time=2d]
+          ports: [{containerPort: 9090}]
+          readinessProbe: {httpGet: {path: /-/ready, port: 9090}, periodSeconds: 5}
+          resources: {requests: {cpu: 50m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: config, mountPath: /etc/prometheus}, {name: data, mountPath: /data}]
+      volumes: [{name: config, configMap: {name: usage}}, {name: data, emptyDir: {}}]

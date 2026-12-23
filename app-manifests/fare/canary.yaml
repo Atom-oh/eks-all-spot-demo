@@ -1,0 +1,101 @@
+# The canary of the fare app. Both metrics compare the new version with the one before in the same 30 s, seen from the clients.
+# While a node is being taken away, or a sale or a rumour of one is on, the query returns -1: neither success nor failure,
+# so the canary waits instead of blaming the new version. Extra errors above 2 % twice, or a p95 that is 1.5 times as slow
+# twice, end it. What that costs of a 99.95 % budget is worked out in the README.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: {name: fare-canary, namespace: fare}
+spec:
+  args: [{name: version}, {name: svc}]
+  metrics:
+    - name: extra-errors
+      initialDelay: 20s
+      interval: 10s
+      count: 360                    # upper bound, an hour of waiting; four good ones in a row end it earlier
+      failureLimit: 1
+      consecutiveSuccessLimit: 4
+      inconclusiveLimit: 360
+      successCondition: "len(result) > 0 && result[0] >= 0 && result[0] <= 0.02"
+      failureCondition: "len(result) > 0 && result[0] > 0.02"
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring:9090
+          query: |
+            clamp_min(
+              ((sum(rate(istio_requests_total{reporter="source",destination_service_name="{{args.svc}}",destination_version="{{args.version}}",response_code!="200"}[30s])) or vector(0))
+                / (sum(rate(istio_requests_total{reporter="source",destination_service_name="{{args.svc}}",destination_version="{{args.version}}"}[30s])) > 0.5))
+              - ((sum(rate(istio_requests_total{reporter="source",destination_service_name="{{args.svc}}",destination_version!="{{args.version}}",response_code!="200"}[30s])) or vector(0))
+                / clamp_min(sum(rate(istio_requests_total{reporter="source",destination_service_name="{{args.svc}}",destination_version!="{{args.version}}"}[30s])), 0.001)), 0)
+            unless on() (count(zonal:infra_event) > 0) unless on() (max(rumour_level) > 0) or on() vector(-1)
+    - name: slower
+      initialDelay: 20s
+      interval: 10s
+      count: 360                    # upper bound, an hour of waiting; four good ones in a row end it earlier
+      failureLimit: 1
+      consecutiveSuccessLimit: 4
+      inconclusiveLimit: 360
+      successCondition: "len(result) > 0 && result[0] >= 0 && result[0] <= 1.5"
+      failureCondition: "len(result) > 0 && result[0] > 1.5"
+      provider:
+        prometheus:
+          address: http://prometheus.monitoring:9090
+          query: |
+            (histogram_quantile(0.95, sum by (le) (rate(istio_request_duration_milliseconds_bucket{reporter="source",destination_service_name="{{args.svc}}",destination_version="{{args.version}}"}[30s])))
+              / histogram_quantile(0.95, sum by (le) (rate(istio_request_duration_milliseconds_bucket{reporter="source",destination_service_name="{{args.svc}}",destination_version!="{{args.version}}"}[30s]))) >= 0)
+            unless on() (count(zonal:infra_event) > 0) unless on() (max(rumour_level) > 0) or on() vector(-1)
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: {name: fare-ship, namespace: fare}
+spec:
+  args: [{name: version}, {name: role}]
+  metrics:
+    - name: zone-by-zone
+      provider:
+        job:
+          spec:
+            backoffLimit: 0
+            template:
+              metadata: {annotations: {sidecar.istio.io/inject: "false"}, labels: {app: promoter}}
+              spec:
+                serviceAccountName: promoter
+                restartPolicy: Never
+                terminationGracePeriodSeconds: 30
+                nodeSelector: {zonal.lab/pool: system}
+                containers:
+                  - name: ship
+                    image: ${IMAGE}:${TOOLS_TAG}
+                    args: [ship]
+                    env: [{name: VERSION, value: "{{args.version}}"}, {name: ROLE, value: "{{args.role}}"}]
+                    resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 128Mi}}
+                    securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: promoter, namespace: fare}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: promoter, namespace: fare}
+rules:
+  - {apiGroups: [demo.lab], resources: [fareapps], verbs: [get, patch]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get]}
+  - {apiGroups: [argoproj.io], resources: [rollouts], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: promoter, namespace: fare}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: promoter}
+subjects: [{kind: ServiceAccount, name: promoter, namespace: fare}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: lab-promoter-pool}
+rules:
+  - {apiGroups: [karpenter.sh], resources: [nodepools], resourceNames: [app], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: lab-promoter-pool}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab-promoter-pool}
+subjects: [{kind: ServiceAccount, name: promoter, namespace: fare}]

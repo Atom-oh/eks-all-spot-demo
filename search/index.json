@@ -1,0 +1,13 @@
+{
+  "settings": {
+    "number_of_shards": 3, "number_of_replicas": 1, "number_of_search_replicas": 1,
+    "refresh_interval": "1s", "index.unassigned.node_left.delayed_timeout": "0s"
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "route": {"type": "keyword"}, "day": {"type": "integer"}, "carrier": {"type": "keyword"}, "price": {"type": "integer"},
+      "n": {"type": "long"}, "ts": {"type": "long"}, "run": {"type": "keyword"}, "note": {"type": "text", "index": false}
+    }
+  }
+}

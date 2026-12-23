@@ -1,0 +1,73 @@
+# One open-loop client per zone, on the system nodes so that it never competes with what it measures.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: load-a, namespace: web}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: load, client-zone: a}}
+  template:
+    metadata:
+      labels: {app: load, client-zone: a}
+      annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100", sidecar.istio.io/proxyCPU: 500m}
+    spec:
+      serviceAccountName: web
+      nodeSelector: {zonal.lab/pool: system, topology.kubernetes.io/zone: "${ZONE_A}"}
+      containers:
+        - name: load
+          image: ${IMAGE}:v1
+          args: [load]
+          env: [{name: TARGET, value: "http://web.web.svc.cluster.local/"}]
+          ports: [{name: control, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: load-b, namespace: web}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: load, client-zone: b}}
+  template:
+    metadata:
+      labels: {app: load, client-zone: b}
+      annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100", sidecar.istio.io/proxyCPU: 500m}
+    spec:
+      serviceAccountName: web
+      nodeSelector: {zonal.lab/pool: system, topology.kubernetes.io/zone: "${ZONE_B}"}
+      containers:
+        - name: load
+          image: ${IMAGE}:v1
+          args: [load]
+          env: [{name: TARGET, value: "http://web.web.svc.cluster.local/"}]
+          ports: [{name: control, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: load-c, namespace: web}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: load, client-zone: c}}
+  template:
+    metadata:
+      labels: {app: load, client-zone: c}
+      annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100", sidecar.istio.io/proxyCPU: 500m}
+    spec:
+      serviceAccountName: web
+      nodeSelector: {zonal.lab/pool: system, topology.kubernetes.io/zone: "${ZONE_C}"}
+      containers:
+        - name: load
+          image: ${IMAGE}:v1
+          args: [load]
+          env: [{name: TARGET, value: "http://web.web.svc.cluster.local/"}]
+          ports: [{name: control, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, capabilities: {drop: [ALL]}}

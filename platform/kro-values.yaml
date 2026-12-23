@@ -1,0 +1,5 @@
+deployment:
+  replicaCount: 2
+  nodeSelector: {zonal.lab/pool: system}
+  topologySpreadConstraints:
+    - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app.kubernetes.io/name: kro}}}

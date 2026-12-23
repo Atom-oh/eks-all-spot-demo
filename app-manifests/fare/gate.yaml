@@ -1,0 +1,42 @@
+# Optional: the waiting room, one per zone. GATE_KEY signs the tickets; scripts/04-fare.sh makes a random one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: gate, namespace: fare}
+rules: [{apiGroups: [""], resources: [pods], verbs: [list, watch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: gate, namespace: fare}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: gate}
+subjects: [{kind: ServiceAccount, name: gate, namespace: fare}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: gate, namespace: fare}
+spec: {trafficDistribution: PreferSameZone, selector: {app: gate}, ports: [{port: 9100}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gate, namespace: fare}
+spec:
+  replicas: 3
+  strategy: {rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+  selector: {matchLabels: {app: gate}}
+  template:
+    metadata: {labels: {app: gate}, annotations: {sidecar.istio.io/inject: "false"}}
+    spec:
+      serviceAccountName: gate
+      nodeSelector: {zonal.lab/pool: system}
+      topologySpreadConstraints:
+        - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: gate}}}
+      containers:
+        - name: gate
+          image: ${IMAGE}:${TOOLS_TAG}
+          args: [gate]
+          env:
+            - {name: GATE_ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+            - {name: GATE_KEY, valueFrom: {secretKeyRef: {name: gate, key: key}}}
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

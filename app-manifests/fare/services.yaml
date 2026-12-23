@@ -1,0 +1,30 @@
+# The application: two services in three zones. The version is set per zone, so a rollout can go zone by zone.
+apiVersion: demo.lab/v1alpha1
+kind: ZonalService
+metadata: {name: query-a, namespace: fare}
+spec: {svc: query, key: a, zone: "${ZONE_A}", image: "${IMAGE}", version: "${APP_TAG}", min: 3, max: 40}
+---
+apiVersion: demo.lab/v1alpha1
+kind: ZonalService
+metadata: {name: query-b, namespace: fare}
+spec: {svc: query, key: b, zone: "${ZONE_B}", image: "${IMAGE}", version: "${APP_TAG}", min: 3, max: 40}
+---
+apiVersion: demo.lab/v1alpha1
+kind: ZonalService
+metadata: {name: query-c, namespace: fare}
+spec: {svc: query, key: c, zone: "${ZONE_C}", image: "${IMAGE}", version: "${APP_TAG}", min: 3, max: 40}
+---
+apiVersion: demo.lab/v1alpha1
+kind: ZonalService
+metadata: {name: book-a, namespace: fare}
+spec: {svc: book, key: a, zone: "${ZONE_A}", image: "${IMAGE}", version: "${APP_TAG}", min: 2, max: 8, table: "${TABLE}", faults: "${FAULTS}", gateShare: "0.1"}
+---
+apiVersion: demo.lab/v1alpha1
+kind: ZonalService
+metadata: {name: book-b, namespace: fare}
+spec: {svc: book, key: b, zone: "${ZONE_B}", image: "${IMAGE}", version: "${APP_TAG}", min: 2, max: 8, table: "${TABLE}", faults: "${FAULTS}", gateShare: "0.1"}
+---
+apiVersion: demo.lab/v1alpha1
+kind: ZonalService
+metadata: {name: book-c, namespace: fare}
+spec: {svc: book, key: c, zone: "${ZONE_C}", image: "${IMAGE}", version: "${APP_TAG}", min: 2, max: 8, table: "${TABLE}", faults: "${FAULTS}", gateShare: "0.1"}

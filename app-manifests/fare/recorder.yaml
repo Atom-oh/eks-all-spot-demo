@@ -1,0 +1,51 @@
+# Only for measurements: writes down when Pods and nodes come and go. Read-only.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: recorder, namespace: fare}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: lab-recorder}
+rules: [{apiGroups: [""], resources: [nodes], verbs: [list, watch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: lab-recorder}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab-recorder}
+subjects: [{kind: ServiceAccount, name: recorder, namespace: fare}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: recorder, namespace: fare}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [list, watch]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: recorder, namespace: fare}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: recorder}
+subjects: [{kind: ServiceAccount, name: recorder, namespace: fare}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: recorder, namespace: fare}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: recorder}}
+  template:
+    metadata: {labels: {app: recorder}, annotations: {sidecar.istio.io/inject: "false"}}
+    spec:
+      serviceAccountName: recorder
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: recorder
+          image: ${IMAGE}:${TOOLS_TAG}
+          args: [recorder]
+          env:
+            - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: gate, key: control}}}
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

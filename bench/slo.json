@@ -1,0 +1,6 @@
+{
+  "target_pct": 99.95, "days": 30, "pass_share": 0.5,
+  "normal_rps_per_zone": 200, "zones": 3,
+  "switch_s": 60,
+  "month": {"zone": 1, "reclaim": 60, "surge": 30, "nocap": 1, "bad_canary": 4}
+}

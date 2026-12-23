@@ -1,0 +1,97 @@
+# Three pools, two roles. A Pod asks for a role (zonal.lab/pool), never for a capacity type:
+#   base   On-Demand only, minimum capacity and the canary
+#   surge  Spot first (weight 100); the same Pods land on On-Demand (weight 10) when Spot cannot be bought
+# So Karpenter alone decides when On-Demand grows, and KEDA alone decides how many Pods there are.
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata: {name: lab}
+spec:
+  role: "${NODE_ROLE}"
+  amiSelectorTerms: [{alias: bottlerocket@v1.72.0}]   # fixed: with @latest a new AMI replaces every node on its own
+  subnetSelectorTerms: [{tags: {karpenter.sh/discovery: "${NAME}"}}]
+  securityGroupSelectorTerms: [{tags: {karpenter.sh/discovery: "${NAME}"}}]
+  associatePublicIPAddress: false
+  metadataOptions: {httpTokens: required, httpPutResponseHopLimit: 1}
+  blockDeviceMappings:   # Bottlerocket: the system on the first disk, images and Pod data on the second
+    - {deviceName: /dev/xvda, ebs: {volumeSize: 4Gi, volumeType: gp3, encrypted: true, deleteOnTermination: true}}
+    - {deviceName: /dev/xvdb, ebs: {volumeSize: 30Gi, volumeType: gp3, encrypted: true, deleteOnTermination: true}}
+  tags: {Project: "${NAME}", Name: "${NAME}-karpenter"}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: base}
+spec:
+  template:
+    metadata: {labels: {zonal.lab/pool: base}}
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: lab}
+      expireAfter: Never
+      requirements:
+        - {key: karpenter.sh/capacity-type, operator: In, values: [on-demand]}
+        - {key: kubernetes.io/arch, operator: In, values: [arm64]}
+        - {key: karpenter.k8s.aws/instance-category, operator: In, values: [c, m]}
+        - {key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["5"]}
+        - {key: karpenter.k8s.aws/instance-size, operator: In, values: [medium, large]}
+  limits: {cpu: "24"}
+  disruption: {consolidationPolicy: WhenEmpty, consolidateAfter: 2m}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: surge-spot}
+spec:
+  weight: 100
+  template:
+    metadata: {labels: {zonal.lab/pool: surge}}
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: lab}
+      expireAfter: 168h
+      taints: [{key: zonal.lab/surge, effect: NoSchedule}]
+      requirements:
+        - {key: karpenter.sh/capacity-type, operator: In, values: [spot]}
+        - {key: kubernetes.io/arch, operator: In, values: [arm64]}
+        - {key: karpenter.k8s.aws/instance-category, operator: In, values: [c, m, r]}
+        - {key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["5"]}
+        - {key: karpenter.k8s.aws/instance-size, operator: In, values: [large, xlarge]}
+  limits: {cpu: "64"}
+  disruption: {consolidationPolicy: WhenEmptyOrUnderutilized, consolidateAfter: 2m}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: surge-od}
+spec:
+  weight: 10
+  template:
+    metadata: {labels: {zonal.lab/pool: surge}}
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: lab}
+      expireAfter: 168h
+      taints: [{key: zonal.lab/surge, effect: NoSchedule}]
+      requirements:
+        - {key: karpenter.sh/capacity-type, operator: In, values: [on-demand]}
+        - {key: kubernetes.io/arch, operator: In, values: [arm64]}
+        - {key: karpenter.k8s.aws/instance-category, operator: In, values: [c, m]}
+        - {key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["5"]}
+        - {key: karpenter.k8s.aws/instance-size, operator: In, values: [large, xlarge]}
+  limits: {cpu: "32"}
+  disruption: {consolidationPolicy: WhenEmptyOrUnderutilized, consolidateAfter: 2m}
+---
+# Plan C (app-manifests/fare): one pool for the whole application. Karpenter buys Spot when it can and On-Demand when it
+# cannot, so there is no separate On-Demand pool. The guard sets budgets to 0 while Spot nodes are being taken away.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: app}
+spec:
+  template:
+    metadata: {labels: {zonal.lab/pool: app}}
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: lab}
+      expireAfter: 168h
+      taints: [{key: zonal.lab/app, effect: NoSchedule}]
+      requirements:
+        - {key: karpenter.sh/capacity-type, operator: In, values: [spot, on-demand]}
+        - {key: kubernetes.io/arch, operator: In, values: [arm64]}
+        - {key: karpenter.k8s.aws/instance-category, operator: In, values: [c, m, r]}
+        - {key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["5"]}
+        - {key: karpenter.k8s.aws/instance-size, operator: In, values: [large, xlarge]}
+  limits: {cpu: "240"}
+  disruption: {consolidationPolicy: WhenEmptyOrUnderutilized, consolidateAfter: 2m, budgets: [{nodes: 25%}]}

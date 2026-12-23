@@ -1,0 +1,25 @@
+{
+ "idle": {
+  "a": 1,
+  "b": 1,
+  "c": 1
+ },
+ "zone a dark: b and c go to 2 + ceil(4/2) = 4, after s": 0.4,
+ "leader killed: boost survives": {
+  "a": 1,
+  "b": 4,
+  "c": 4
+ },
+ "zone a back: restored after s (hold 10 s)": 10.3,
+ "consolidation is ignored": {
+  "a": 1,
+  "b": 1,
+  "c": 1
+ },
+ "Spot reclaim in b with 2 Pods on the node: only b grows, after s": 0.4,
+ "restored after s": 10.0,
+ "writer of spec.boost": [
+  "booster",
+  "kubectl-client-side-apply"
+ ]
+}

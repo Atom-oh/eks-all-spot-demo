@@ -1,0 +1,26 @@
+# Owned by Argo Rollouts, therefore outside the kro bundle: kro would put the weights back.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: web}
+spec:
+  hosts: [web]
+  http:
+    - name: primary
+      # no retry on 503: an overloaded service would get up to three times the load
+      retries: {attempts: 1, perTryTimeout: 1s, retryOn: "connect-failure,refused-stream,reset", retryRemoteLocalities: true}
+      timeout: 2s
+      route:
+        - {destination: {host: web, subset: stable}, weight: 100}
+        - {destination: {host: web, subset: canary}, weight: 0}
+---
+# Rollouts insists on writing its Pod hash into the subsets of a DestinationRule. That would cut the
+# Spot Deployments (no such hash) out of "stable". So it gets a rule for a host nobody calls; the real
+# subsets live in DestinationRule "web" and select on the track label that Rollouts puts on its Pods.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: web-rollouts-hashes}
+spec:
+  host: web-rollouts-hashes.invalid
+  subsets:
+    - {name: stable, labels: {app: web}}
+    - {name: canary, labels: {app: web}}

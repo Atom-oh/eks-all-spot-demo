@@ -1,0 +1,26 @@
+# Turns counts about a rumour into a minimum number of Pods. It holds no credentials and cannot change anything itself.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rumour, namespace: fare}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: rumour}}
+  template:
+    metadata: {labels: {app: rumour}, annotations: {sidecar.istio.io/inject: "false"}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: rumour
+          image: ${IMAGE}:${TOOLS_TAG}
+          args: [rumour]
+          env:
+            - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: gate, key: control}}}
+            # requests per second of the whole site: what reaches the services or, if there is a waiting room, what reaches that
+            - {name: OWN_TRAFFIC, value: 'max(label_replace(sum(rate(istio_requests_total{reporter="destination",destination_service_name=~"query|book"}[15s])), "at", "app", "", "") or label_replace(sum(rate(gate_arrivals_total[15s])), "at", "gate", "", ""))'}
+            - {name: LEVEL_PODS, value: '{"query": [0, 8, 15, 27], "book": [0, 2, 3, 4]}'}
+          ports: [{name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 50m, memory: 32Mi}, limits: {memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

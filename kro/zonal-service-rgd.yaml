@@ -1,0 +1,167 @@
+# One service in one zone. app-manifests/fare/services.yaml creates one of these per zone and service.
+# Field ownership (every field has exactly one writer):
+#   people / GitOps      ZonalService.spec
+#   KEDA's HPA           replicas of the main Deployment       (left out of the template on purpose)
+#   guard (controller)   replicas of the "-temp" Deployment, the PodDisruptionBudgets, NodePool "app" .spec.disruption.budgets
+#                        (the budgets are not in this bundle: kro would put them back in the middle of an evacuation)
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata: {name: zonalservice}
+spec:
+  schema:
+    apiVersion: v1alpha1
+    group: demo.lab
+    kind: ZonalService
+    spec:
+      svc: string | required=true
+      key: string | required=true      # a, b or c
+      zone: string | required=true
+      image: string | required=true    # repository only, the tag is "version"
+      version: string | required=true
+      table: string | default=""       # set for the service that writes bookings
+      faults: string | default=""      # "1" opens the crash switch, for tests only
+      graceSeconds: integer | default=75   # preStop 10 s + the longest request 50 s + some air
+      min: integer | default=2
+      max: integer | default=8
+      targetInflight: integer | default=7
+      targetRps: integer | default=70
+      # capacity types the temporary Pods prefer: [on-demand], or both for "no preference"
+      tempPrefers: "[]string | default=[\"on-demand\"]"
+      # 1 = the signal takes part in scaling, 0 = it is multiplied away
+      signals:
+        rumour: integer | default=1
+        gate: integer | default=0
+      gateShare: string | default="0.9"   # part of the arrivals that ends up at this service
+      # for the comparison with a known time only; the default never comes up in practice
+      cron:
+        start: string | default="0 0 29 2 *"
+        end: string | default="1 0 29 2 *"
+        replicas: string | default="1"
+      prometheus: string | default="http://prometheus.monitoring.svc.cluster.local:9090"
+  resources:
+    - id: main
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: "${schema.spec.svc}-${schema.spec.key}", labels: {app: fare, svc: "${schema.spec.svc}"}}
+        spec:
+          # replicas is owned by the HPA that KEDA creates
+          revisionHistoryLimit: 2
+          strategy: {rollingUpdate: {maxSurge: 25%, maxUnavailable: 0}}
+          selector: {matchLabels: {app: fare, svc: "${schema.spec.svc}", zone-key: "${schema.spec.key}", role: main}}
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: fare, svc: "${schema.spec.svc}", zone-key: "${schema.spec.key}", role: main, track: stable, version: "${schema.spec.version}"}
+            spec:
+              serviceAccountName: app
+              terminationGracePeriodSeconds: ${schema.spec.graceSeconds}
+              nodeSelector: {zonal.lab/pool: app, topology.kubernetes.io/zone: "${schema.spec.zone}"}
+              tolerations: [{key: zonal.lab/app, operator: Exists, effect: NoSchedule}]
+              topologySpreadConstraints:
+                - {maxSkew: 2, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, nodeTaintsPolicy: Honor, labelSelector: {matchLabels: {app: fare, svc: "${schema.spec.svc}", zone-key: "${schema.spec.key}", role: main}}}
+                - {maxSkew: 3, topologyKey: karpenter.k8s.aws/instance-family, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: fare, svc: "${schema.spec.svc}", zone-key: "${schema.spec.key}", role: main}}}
+              containers:
+                - name: app
+                  image: '${schema.spec.image + ":" + schema.spec.version}'
+                  args: [web]
+                  env:
+                    - {name: VERSION, value: "${schema.spec.version}"}
+                    - {name: TIER, valueFrom: {fieldRef: {fieldPath: "metadata.labels['role']"}}}
+                    - {name: ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+                    - {name: METRIC, value: fare}
+                    - {name: TABLE, value: "${schema.spec.table}"}
+                    - {name: DRAIN, value: 55s}
+                    - {name: FAULTS, value: "${schema.spec.faults}"}
+                    - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: gate, key: control}}}
+                  ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+                  readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+                  lifecycle: {preStop: {sleep: {seconds: 10}}}
+                  resources: {requests: {cpu: 400m, memory: 128Mi}, limits: {memory: 128Mi}}
+                  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+    - id: temp
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: "${schema.spec.svc}-${schema.spec.key}-temp", labels: {app: fare, svc: "${schema.spec.svc}"}}
+        spec:
+          # replicas is owned by the guard: 0, or as many Pods as an interruption takes away
+          revisionHistoryLimit: 2
+          strategy: {rollingUpdate: {maxSurge: 25%, maxUnavailable: 0}}
+          selector: {matchLabels: {app: fare, svc: "${schema.spec.svc}", zone-key: "${schema.spec.key}", role: temp}}
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: fare, svc: "${schema.spec.svc}", zone-key: "${schema.spec.key}", role: temp, track: stable, version: "${schema.spec.version}"}
+            spec:
+              serviceAccountName: app
+              terminationGracePeriodSeconds: ${schema.spec.graceSeconds}
+              nodeSelector: {zonal.lab/pool: app, topology.kubernetes.io/zone: "${schema.spec.zone}"}
+              tolerations: [{key: zonal.lab/app, operator: Exists, effect: NoSchedule}]
+              # No "ScheduleAnyway" spread here: Karpenter drops preferences one by one, node affinity before spread, so an
+              # unsatisfiable spread would cost the On-Demand preference first.
+              affinity:
+                nodeAffinity:
+                  preferredDuringSchedulingIgnoredDuringExecution:
+                    - {weight: 100, preference: {matchExpressions: [{key: karpenter.sh/capacity-type, operator: In, values: "${schema.spec.tempPrefers}"}]}}
+              containers:
+                - name: app
+                  image: '${schema.spec.image + ":" + schema.spec.version}'
+                  args: [web]
+                  env:
+                    - {name: VERSION, value: "${schema.spec.version}"}
+                    - {name: TIER, valueFrom: {fieldRef: {fieldPath: "metadata.labels['role']"}}}
+                    - {name: ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+                    - {name: METRIC, value: fare}
+                    - {name: TABLE, value: "${schema.spec.table}"}
+                    - {name: DRAIN, value: 55s}
+                    - {name: FAULTS, value: "${schema.spec.faults}"}
+                    - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: gate, key: control}}}
+                  ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+                  readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+                  lifecycle: {preStop: {sleep: {seconds: 10}}}
+                  resources: {requests: {cpu: 400m, memory: 128Mi}, limits: {memory: 128Mi}}
+                  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+    - id: scaler
+      template:
+        apiVersion: keda.sh/v1alpha1
+        kind: ScaledObject
+        metadata: {name: "${schema.spec.svc}-${schema.spec.key}"}
+        spec:
+          scaleTargetRef: {name: "${main.metadata.name}"}
+          pollingInterval: 5
+          minReplicaCount: ${schema.spec.min}
+          maxReplicaCount: ${schema.spec.max}
+          advanced:
+            horizontalPodAutoscalerConfig:
+              behavior:
+                scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Pods, value: 40, periodSeconds: 15}]}
+                scaleDown: {stabilizationWindowSeconds: 120, policies: [{type: Percent, value: 25, periodSeconds: 30}]}
+          # The HPA takes the largest answer, so no signal can hold another one back.
+          triggers:
+            - type: prometheus
+              name: inflight
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetInflight)}
+                query: >-
+                  ${'sum(fare_inflight{svc="' + schema.spec.svc + '",zone="' + schema.spec.zone + '"})'}
+            - type: prometheus
+              name: gate
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetRps)}
+                # the waiting room keeps the load away from the Pods, so what waits in front of it has to count
+                query: >-
+                  ${'((sum(rate(gate_arrivals_total{zone="' + schema.spec.zone + '"}[15s])) + sum(gate_waiting{zone="' + schema.spec.zone + '"}) / 30) or vector(0)) * ' + schema.spec.gateShare + ' * ' + string(schema.spec.signals.gate)}
+            - type: prometheus
+              name: rumour
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: "1"
+                # nothing heard, or nobody listening: zero, which never lowers the other answers
+                query: >-
+                  ${'(max(rumour_min_pods{for="' + schema.spec.svc + '"}) or vector(0)) * ' + string(schema.spec.signals.rumour)}
+            - type: cron
+              name: known-time
+              metadata: {timezone: Etc/UTC, start: "${schema.spec.cron.start}", end: "${schema.spec.cron.end}", desiredReplicas: "${schema.spec.cron.replicas}"}

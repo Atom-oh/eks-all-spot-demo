@@ -1,0 +1,121 @@
+# One zone: an On-Demand node with a disk (cluster manager, primaries, write replicas, entry for clients) ...
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: data-${Z}, namespace: search}
+spec:
+  replicas: 1
+  serviceName: data
+  selector: {matchLabels: {app: opensearch, role: data, zone-key: ${Z}}}
+  template:
+    metadata: {labels: {app: opensearch, role: data, zone-key: ${Z}}}
+    spec:
+      serviceAccountName: opensearch
+      terminationGracePeriodSeconds: 120
+      nodeSelector: {zonal.lab/pool: search-data, topology.kubernetes.io/zone: "${ZONE}"}
+      tolerations: [{key: zonal.lab/search, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: opensearch
+          image: ${SEARCH_IMAGE}
+          env:
+            - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+            - {name: ROLES, value: "cluster_manager,data,ingest"}
+            - {name: BUCKET, value: "${BUCKET}"}
+            - {name: AWS_REGION, value: "${AWS_REGION}"}
+            - {name: DISABLE_INSTALL_DEMO_CONFIG, value: "true"}
+            - {name: DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI, value: "true"}
+            - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms6g -Xmx6g"}
+          ports: [{name: https, containerPort: 9200}, {name: transport, containerPort: 9300}]
+          readinessProbe: {tcpSocket: {port: 9200}, periodSeconds: 3}
+          resources: {requests: {cpu: 1500m, memory: 12Gi}, limits: {cpu: "2", memory: 12Gi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: data, mountPath: /usr/share/opensearch/data}
+            - {name: config, mountPath: /usr/share/opensearch/config/opensearch.yml, subPath: opensearch.yml}
+            - {name: tls, mountPath: /usr/share/opensearch/config/tls}
+            - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/internal_users.yml, subPath: internal_users.yml}
+            - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/roles.yml, subPath: roles.yml}
+            - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/roles_mapping.yml, subPath: roles_mapping.yml}
+      volumes:
+        - {name: config, configMap: {name: opensearch}}
+        - {name: tls, secret: {secretName: opensearch-tls, defaultMode: 0440}}
+        - {name: users, secret: {secretName: opensearch-users, defaultMode: 0440}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], storageClassName: gp3, resources: {requests: {storage: 50Gi}}}
+---
+# ... and a node that only searches. Everything on it can be fetched from S3 again, so it may live on Spot without a disk.
+# A Deployment, not a StatefulSet: the next Pod does not wait for the old one to be gone.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: search-${Z}, namespace: search}
+spec:
+  replicas: 1
+  strategy: {rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector: {matchLabels: {app: opensearch, role: search, zone-key: ${Z}}}
+  template:
+    metadata: {labels: {app: opensearch, role: search, zone-key: ${Z}}}
+    spec:
+      serviceAccountName: opensearch
+      terminationGracePeriodSeconds: 60
+      nodeSelector: {zonal.lab/pool: search, topology.kubernetes.io/zone: "${ZONE}"}
+      tolerations: [{key: zonal.lab/search, operator: Exists, effect: NoSchedule}]
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: opensearch
+          image: ${SEARCH_IMAGE}
+          env:
+            - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: POD_IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+            - {name: ROLES, value: "search"}
+            - {name: BUCKET, value: "${BUCKET}"}
+            - {name: AWS_REGION, value: "${AWS_REGION}"}
+            - {name: DISABLE_INSTALL_DEMO_CONFIG, value: "true"}
+            - {name: DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI, value: "true"}
+            - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms6g -Xmx6g"}
+          ports: [{name: https, containerPort: 9200}, {name: transport, containerPort: 9300}]
+          readinessProbe: {tcpSocket: {port: 9200}, periodSeconds: 3}
+          resources: {requests: {cpu: 1500m, memory: 12Gi}, limits: {cpu: "2", memory: 12Gi}}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: data, mountPath: /usr/share/opensearch/data}
+            - {name: config, mountPath: /usr/share/opensearch/config/opensearch.yml, subPath: opensearch.yml}
+            - {name: tls, mountPath: /usr/share/opensearch/config/tls}
+            - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/internal_users.yml, subPath: internal_users.yml}
+            - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/roles.yml, subPath: roles.yml}
+            - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/roles_mapping.yml, subPath: roles_mapping.yml}
+      volumes:
+        - {name: data, emptyDir: {sizeLimit: 25Gi}}
+        - {name: config, configMap: {name: opensearch}}
+        - {name: tls, secret: {secretName: opensearch-tls, defaultMode: 0440}}
+        - {name: users, secret: {secretName: opensearch-users, defaultMode: 0440}}
+---
+# The traveller of this zone, on a system node.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: load-${Z}, namespace: search}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: load, client-zone: ${Z}}}
+  template:
+    metadata: {labels: {app: load, client-zone: ${Z}}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {zonal.lab/pool: system, topology.kubernetes.io/zone: "${ZONE}"}
+      containers:
+        - name: load
+          image: ${IMAGE}:${SEARCH_LOAD_TAG}
+          args: [searchload]
+          env:
+            - {name: CLIENT_ZONE, value: ${Z}}
+            - {name: SEARCH_URL, value: "https://opensearch.search.svc.cluster.local:9200"}
+            - {name: SEARCH_PASSWORD, valueFrom: {secretKeyRef: {name: opensearch-app, key: password}}}
+            - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: control, key: key}}}
+          ports: [{name: control, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}}
+          resources: {requests: {cpu: 250m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: ca, mountPath: /tls}]
+      volumes: [{name: ca, secret: {secretName: opensearch-ca}}]

@@ -1,0 +1,126 @@
+# The stateful half of the sample. State lives on On-Demand nodes with disks and in S3; Spot nodes hold only copies.
+apiVersion: v1
+kind: Namespace
+metadata: {name: search}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: opensearch, namespace: search}   # Pod Identity: the one bucket (terraform/cluster/search.tf)
+automountServiceAccountToken: false
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata: {name: gp3}
+provisioner: ebs.csi.aws.com
+parameters: {type: gp3, encrypted: "true"}
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+---
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata: {name: search}
+spec:
+  role: "${NODE_ROLE}"
+  amiSelectorTerms: [{alias: bottlerocket@v1.72.0}]   # fixed: with @latest a new AMI replaces every node on its own
+  subnetSelectorTerms: [{tags: {karpenter.sh/discovery: "${NAME}"}}]
+  securityGroupSelectorTerms: [{tags: {karpenter.sh/discovery: "${NAME}"}}]
+  associatePublicIPAddress: false
+  metadataOptions: {httpTokens: required, httpPutResponseHopLimit: 1}
+  blockDeviceMappings:   # Bottlerocket: the system on the first disk, images and Pod data on the second
+    - {deviceName: /dev/xvda, ebs: {volumeSize: 4Gi, volumeType: gp3, encrypted: true, deleteOnTermination: true}}
+    - {deviceName: /dev/xvdb, ebs: {volumeSize: 40Gi, volumeType: gp3, encrypted: true, deleteOnTermination: true}}
+  # OpenSearch maps its segments into memory. Set here, so that no Pod needs a privileged container for it.
+  userData: |
+    [settings.kernel.sysctl]
+    "vm.max_map_count" = "262144"
+  tags: {Project: "${NAME}", Name: "${NAME}-karpenter"}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: search-data}
+spec:
+  template:
+    metadata: {labels: {zonal.lab/pool: search-data}}
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: search}
+      expireAfter: Never
+      taints: [{key: zonal.lab/search, effect: NoSchedule}]
+      requirements:
+        - {key: karpenter.sh/capacity-type, operator: In, values: [on-demand]}
+        - {key: kubernetes.io/arch, operator: In, values: [arm64]}
+        - {key: node.kubernetes.io/instance-type, operator: In, values: [r7g.large, r8g.large]}
+  limits: {cpu: "12"}
+  disruption: {consolidationPolicy: WhenEmpty, consolidateAfter: 5m}
+---
+# Copies only: Spot first, On-Demand when there is none.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: search}
+spec:
+  template:
+    metadata: {labels: {zonal.lab/pool: search}}
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: search}
+      expireAfter: 168h
+      taints: [{key: zonal.lab/search, effect: NoSchedule}]
+      requirements:
+        - {key: karpenter.sh/capacity-type, operator: In, values: [spot, on-demand]}
+        - {key: kubernetes.io/arch, operator: In, values: [arm64]}
+        - {key: karpenter.k8s.aws/instance-category, operator: In, values: [m, r]}
+        - {key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["5"]}
+        - {key: karpenter.k8s.aws/instance-size, operator: In, values: [large, xlarge]}
+  limits: {cpu: "32"}
+  disruption: {consolidationPolicy: WhenEmptyOrUnderutilized, consolidateAfter: 2m, budgets: [{nodes: "1"}]}   # planned moves: one at a time
+---
+apiVersion: v1
+kind: Service
+metadata: {name: data, namespace: search}   # the nodes find each other here
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: opensearch, role: data}
+  ports: [{name: transport, port: 9300}]
+---
+# The only door for clients, and it leads to On-Demand nodes. A Service of the search nodes would have no endpoint at all
+# after all of them were reclaimed. The On-Demand nodes hand the work to the search nodes.
+apiVersion: v1
+kind: Service
+metadata: {name: opensearch, namespace: search}
+spec:
+  trafficDistribution: PreferSameZone
+  selector: {app: opensearch, role: data}
+  ports: [{name: https, port: 9200}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: data, namespace: search}   # none for the search nodes, see CRITERIA.md section 11
+spec: {maxUnavailable: 1, selector: {matchLabels: {app: opensearch, role: data}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: inside-only, namespace: search}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {}}]
+  egress:
+    - to: [{podSelector: {}}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to: [{ipBlock: {cidr: 169.254.170.23/32}}]
+      ports: [{port: 80}]
+    - to: [${S3_BLOCKS}]
+      ports: [{port: 443}]
+---
+# bench/search.py reaches the load client, and only it, through the API server. Its network interfaces sit in the node
+# subnets, so an address cannot tell it from a Pod: everything that changes something also wants the control key.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: load-control, namespace: search}
+spec:
+  podSelector: {matchLabels: {app: load}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ipBlock: {cidr: "${CIDR_A}"}}, {ipBlock: {cidr: "${CIDR_B}"}}, {ipBlock: {cidr: "${CIDR_C}"}}]
+      ports: [{port: 9100}]

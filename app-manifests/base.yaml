@@ -1,0 +1,60 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: web, labels: {istio-injection: enabled}}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: signals}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: web, namespace: web}
+automountServiceAccountToken: false
+---
+# ---- who may write what: each writer gets the WebApp and nothing else ----
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: promoter, namespace: web}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: promoter, namespace: web}
+rules:
+  - {apiGroups: [demo.lab], resources: [webapps], verbs: [get, patch]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: promoter, namespace: web}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: promoter}
+subjects: [{kind: ServiceAccount, name: promoter, namespace: web}]
+---
+# Only the collector may leave the cluster. Everything in "web" is limited to the cluster and the node subnets
+# (API server endpoints), everything else in "signals" gets nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: inside-only, namespace: web}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {}}]
+    - to: [{ipBlock: {cidr: "${CIDR_A}"}}, {ipBlock: {cidr: "${CIDR_B}"}}, {ipBlock: {cidr: "${CIDR_C}"}}]
+      ports: [{port: 443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: deny, namespace: signals}
+spec: {podSelector: {}, policyTypes: [Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: collector, namespace: signals}
+spec:
+  podSelector: {matchLabels: {app: collector}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443}]

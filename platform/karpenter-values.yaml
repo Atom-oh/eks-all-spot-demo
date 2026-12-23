@@ -1,0 +1,6 @@
+replicas: 2
+nodeSelector: {zonal.lab/pool: system}
+controller:
+  resources: {requests: {cpu: 250m, memory: 512Mi}, limits: {memory: 1Gi}}
+settings:
+  batchMaxDuration: 5s

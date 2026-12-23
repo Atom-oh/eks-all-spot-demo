@@ -1,0 +1,144 @@
+# 앱 전체를 Spot으로 운영하는 EKS 샘플
+
+상태가 없는 예매 앱과 상태가 있는 OpenSearch를 3개 AZ에 올리고, Spot 노드를 회수하며 **요청과 데이터를 잃지 않는지** 재는 샘플이다. 구성, 부하, 장애, 판정, 비용, 정리까지 스크립트로 이어진다.
+
+> **실험용이다. 운영 환경에 그대로 쓰지 않는다.** 일부러 장애를 일으키고 노드를 회수한다. 항공편, 예매, 특가는 모두 가짜이고 결제나 외부 예약 시스템과 연결하지 않는다.
+
+| 알고 싶은 것 | 답 |
+|---|---|
+| 필요한 것 | 이미 있는 VPC, Terraform, kubectl, Helm, Go, Docker, AWS CLI와 Session Manager plugin, Python 3. 자세한 조건은 [준비](#준비) |
+| 배포 순서 | `01-infra` → `00-image` → `02-tunnel` → `03-platform` → `04-fare` → `07-search`. 명령은 [실행](#실행) |
+| 예상 비용 | 예매 앱만 평시 부하로 켜 두면 서울 리전에서 시간당 약 $1.7(2026-12-23 추정). 특가와 장애 시험, OpenSearch는 여기에 더해진다. 시험하는 동안 `scripts/06-cost.sh`로 확인한다 |
+| 지우기 | `scripts/99-down.sh`. 지운 뒤 태그와 API로 남은 것이 없는지 확인한다 |
+| 결과 | [measurements/README.md](measurements/README.md). 판정 기준은 재기 전에 정한 [CRITERIA.md](CRITERIA.md) |
+
+## 어디까지 확인했나
+
+| 범위 | 상태 |
+|---|---|
+| On-Demand와 Spot으로 나눈 이전 구성(A·B안)의 AZ 장애, Spot 회수, 급증 | 끝남. B안은 기준을 채우지 못해 쓰지 않는다 |
+| 노드 이미지 비교(AL2023, Bottlerocket) | 끝남. Bottlerocket을 쓴다 |
+| 전부 Spot인 예매 앱의 특가, 회수, 예매 대사 | **진행 중, 판정 전.** 모두 끝나고 판정한 뒤 숫자를 올린다 |
+| OpenSearch search 노드의 회수 | EKS에서는 아직 재지 않았다 |
+| 외부 신호로 미리 늘리기(5절) | 횟수를 채우지 못해 판정 불가 |
+| canary, 앱 하나로 묶은 배포, IPv6, AZ별 NAT 비용 실측 | 재지 않았다 |
+
+시험은 서울 리전의 클러스터 하나에서 며칠 동안 했다. 다른 리전, 다른 규모, 실제 고객 트래픽에서 같은 결과가 나온다는 뜻이 아니다.
+
+## 글마다 볼 폴더
+
+| 주제 | 폴더 |
+|---|---|
+| 1. Spot 최대 활용과 안정성 | `app-manifests/fare`, `app-manifests/search`, `search`, `platform/nodepools.yaml`, `bench/fare.py`, `bench/search.py`, CRITERIA.md 9~12절 |
+| 2. 같은 AZ 라우팅과 비용 | `app-manifests/fare/mesh.yaml`, `platform/istio.yaml`, `terraform/cluster/network.tf`, `terraform/ipv6`, `measurements/eks`, CRITERIA.md 7절 |
+| 3. 리소스 최적화와 증설 신호 | `app-manifests/fare/rumour.yaml`, `app-manifests/collector.yaml`, `platform/usage.yaml`, `bench/usage.py`, CRITERIA.md 5절과 13절 |
+| 4. 회수 제어기 | `app/guard.go`, `app-manifests/fare/guard.yaml`, `app/booster.go`(이전 구성의 제어기) |
+| 5. kro로 묶은 배포 | `kro`, `app-manifests/fare/services.yaml`, `app-manifests/fare/app.yaml`, `app-manifests/fare/canary.yaml` |
+
+## 무엇을 Spot에 두나
+
+| 구성 요소 | 노드 | 사라지면 |
+|---|---|---|
+| 조회·예매 Pod(`app-manifests/fare/services.yaml`) | NodePool `app`: Spot 우선, 없으면 On-Demand | 새 Pod가 이어받는다. 예매 기록은 DynamoDB에 있다 |
+| OpenSearch search replica(`app-manifests/search/zone.yaml`) | NodePool `search`: Spot 우선, 없으면 On-Demand | S3에서 다시 받는다. 그동안 On-Demand의 primary와 write replica가 조회를 받는다 |
+| OpenSearch cluster manager, primary, write replica | NodePool `search-data`: On-Demand, EBS | 이 샘플은 시험하지 않는다 |
+| 회수 제어기, Karpenter, KEDA, Istio, CoreDNS, 대기열 | 관리형 노드 그룹 `system`: On-Demand, AZ마다 1대 | 다른 AZ의 복제본이 맡는다 |
+
+필드마다 쓰는 주체를 하나로 정했다. 둘이 같은 필드를 쓰면 서로 되돌린다.
+
+| 필드 | 주인 |
+|---|---|
+| 원본 Deployment의 `replicas` | KEDA가 만든 HPA |
+| 임시 Deployment의 `replicas`, PDB, NodePool `app`의 `disruption.budgets` | 회수 제어기(`app/guard.go`) |
+| 그 밖의 앱 리소스 | kro `ZonalService`(`kro/zonal-service-rgd.yaml`) |
+| Karpenter의 SQS 큐 지연(60초) | `scripts/04-fare.sh` |
+
+## 준비
+
+- 이미 있는 VPC. 새 VPC는 만들지 않는다. internet gateway가 있어야 하고, 비어 있는 /22 세 개와 /28 하나가 필요하다.
+- **Kubernetes 1.34 이상.** Service의 `trafficDistribution: PreferSameZone`이 필요하다. 이 값은 1.33에서 alpha(기본 꺼짐), 1.34에서 beta(기본 켜짐), 1.35에서 정식이 됐다([feature gate 정의](https://github.com/kubernetes/website/blob/release-1.35/content/en/docs/reference/command-line-tools-reference/feature-gates/PreferSameTrafficDistribution.md)). 1.33 이하라면 `PreferClose`로 바꾼다. 필드 자체는 1.30 alpha, 1.31 beta, 1.33 정식이다. 시험은 1.37에서 했다.
+- AWS 자격 증명, Terraform 1.11 이상, kubectl, Helm, Go, Docker, AWS CLI와 Session Manager plugin, Python 3.
+- `terraform/cluster/example.tfvars`를 `terraform.tfvars`로 복사해 채운다. 이 파일과 state는 git에 올라가지 않는다.
+- Docker는 이미지 빌드와 OpenSearch 비밀번호 해시에 쓴다.
+- EIP 3개와 FIS service-linked role을 쓴다. FIS가 한 번에 회수할 수 있는 Spot 수의 기본 한도는 5대다. 한도를 먼저 확인한다.
+
+## 실행
+
+```bash
+scripts/01-infra.sh            # Terraform. plan을 검사한 뒤 그 plan만 적용
+scripts/00-image.sh            # 앱 이미지 빌드와 push. 태그는 덮어쓸 수 없으므로 다시 만들 때는 TAGS로 새 이름을 준다
+scripts/02-tunnel.sh start     # 비공개 API endpoint로 가는 터널 (AZ a를 끊는 시험이면: start a)
+scripts/03-platform.sh         # Karpenter, KEDA, kro, Istio, Argo Rollouts, Prometheus (GRAFANA=1이면 대시보드도)
+FAULTS=1 RECORDER=1 scripts/04-fare.sh   # 예매 앱, 제어기, 부하 클라이언트. 두 변수는 시험할 때만 필요하다
+scripts/07-search.sh up        # OpenSearch와 문서 200만 건. park는 노드를 0으로, wake는 다시 켠다
+scripts/06-cost.sh loop &      # 5분마다 비용 추정 기록, 합계는 scripts/06-cost.sh total
+```
+
+측정은 `lab_env`가 채우는 환경 변수를 쓴다.
+
+```bash
+source scripts/lib.sh; lab_env
+python3 bench/fare.py reclaim --label C --long          # 평소 부하에서 AZ마다 Spot 노드 1대 회수
+python3 bench/fare.py reclaim --label K --long          # 같은 시험을 제어기 없이, Karpenter 기본 동작으로
+python3 bench/fare.py sale --arm 2 --fault three        # 특가가 열리고 1분 뒤 3대 회수
+python3 bench/farebatch.py kc --list                    # 정해 둔 목록에서 남은 것
+python3 bench/search.py calibrate                       # search 노드 없이 On-Demand만으로 견디는 조회량
+python3 bench/search.py run --test all                  # search 노드 전부 회수
+python3 bench/farereport.py                             # 표와 판정
+
+scripts/99-down.sh             # 삭제 후 태그와 API로 남은 것이 없는지 확인
+```
+
+`bench/fare.py`는 실행마다 클라이언트가 기록한 모든 예매를 DynamoDB와 대조하고, 유실·중복·초과 판매가 하나라도 있으면 종료 코드 3으로 끝난다. `bench/search.py`는 성공 응답을 받은 모든 문서를 ID로 다시 읽어 대조한다.
+
+## 알아 둘 것
+
+- **접속 터널.** EKS는 비공개 API endpoint의 네트워크 인터페이스를 예고 없이 바꾸기도 한다. `02-tunnel.sh`가 끊김을 감지해 새 주소로 다시 붙는다. 접속 호스트를 메모리 512 MB(t4g.nano)로 두었을 때 패키지 정보 갱신 중 메모리가 부족해 호스트가 멎은 적이 있어 t4g.small을 쓴다.
+- **큐 지연 60초의 대가.** 제어기가 죽어 있고 빈자리도 없으면 마지막 Pod의 SIGTERM이 통지 2분을 넘길 수 있다. 긴 요청이 많으면 줄인다. 제어기를 쓰지 않으면 `scripts/04-fare.sh 0`으로 없앤다.
+- **OpenSearch의 용량 규칙.** search 노드를 모두 잃어도 On-Demand가 받을 수 있는 만큼만 조회를 받아야 한다. 그 한계는 `bench/search.py calibrate`로 잰다.
+- **OpenSearch 접속은 On-Demand 노드의 Service로.** search 노드의 Service로 보내면 모두 회수됐을 때 받을 곳이 없다.
+
+## 공유 VPC에서 지키는 것
+
+- `scripts/check_plan.py`는 VPC 생성, 기존 리소스 변경·삭제, public LB, public IP, 전 세계에 열린 inbound가 plan에 있으면 적용을 거부한다.
+- API endpoint는 비공개뿐이고 LB, Ingress, 노드 public IP가 없다. 접속 호스트의 보안 그룹에는 inbound 규칙이 없다.
+- 새 서브넷에 `kubernetes.io/role/internal-elb` 태그를 달지 않는다. 같은 VPC의 다른 클러스터가 자기 LB를 이 서브넷에 만들 수 있다.
+- FIS 대상은 새 서브넷의 ARN과 `Project` 태그가 붙은 Spot 노드뿐이다. `scripts/fis_dryrun.py`로 실행 없이 대상만 확인한다. 시험 중 다른 서브넷의 network ACL이 바뀌면 stop condition 알람을 울려 멈춘다.
+- 네트워크 정책으로 `collector`만 인터넷에 나갈 수 있다. User-Agent에는 운영자 정보가 없고, 게시물 본문이나 작성자는 저장하지 않는다.
+
+## AWS 서비스의 SLA
+
+2026-12-23 UTC에 공식 페이지에서 확인했다. **AWS SLA는 지키지 못했을 때 요금 일부를 크레딧으로 돌려준다는 약속이고, 이 서비스의 가용성을 보장하지 않는다.** 아래 수치를 곱해도 우리 서비스의 가용성이 되지 않는다. Spot 회수나 새 인스턴스를 받지 못하는 용량 부족은 표의 어느 항목으로도 막을 수 없으므로 구성으로 견뎌야 한다.
+
+| 서비스 | 월 가동률 약속 | 조건 | 페이지 갱신일 |
+|---|---:|---|---|
+| [EKS](https://aws.amazon.com/eks/sla/) | 99.95% | 표준 control plane의 Kubernetes endpoint, 5분 단위 | 2026-03-20 |
+| EKS | 99.99% | provisioned control plane, 1분 단위 | 2026-03-20 |
+| [EC2](https://aws.amazon.com/compute/sla/) | 99.99% | 두 개 이상 AZ에 나눠 실행한 리전 단위 | 2022-05-25 |
+| EC2 | 99.5% | 인스턴스 하나 | 2022-05-25 |
+| [Elastic Load Balancing](https://aws.amazon.com/elasticloadbalancing/sla/) | 99.99% | 두 개 이상 AZ. AZ 하나면 99.9%. 이 샘플은 LB를 만들지 않는다 | 2026-11-25 |
+| [NAT Gateway](https://aws.amazon.com/vpc/sla/) | 99.9% | NAT gateway 하나. 페이지에 regional NAT gateway를 따로 적은 내용은 없다 | 2022-05-05 |
+| [ECR](https://aws.amazon.com/ecr/sla/) | 99.9% | 리전 단위 | 2022-05-04 |
+| [DynamoDB](https://aws.amazon.com/dynamodb/sla/) | 99.99% | 리전 단위, 표준 테이블. 예매 원장 | 2025-05-14 |
+| [S3](https://aws.amazon.com/s3/sla/) | 99.9% | S3 Standard. OpenSearch 색인의 원본 | 2023-11-28 |
+| [SQS](https://aws.amazon.com/messaging/sla/) | 99.9% | 리전 단위. Karpenter가 Spot 회수 통지를 받는 경로 | 2022-05-04 |
+
+요청 경로에 있는 것은 EC2(와 앞에 둘 LB), 예매의 DynamoDB, 색인의 S3다. EKS control plane, NAT, ECR, SQS가 멈추면 떠 있는 Pod는 계속 응답하지만 새 Pod와 노드가 늦어진다.
+
+## 이 폴더의 다른 구성
+
+- **A·B 비교(`kro/webapp-rgd.yaml`, `scripts/04-app.sh`, `scripts/05-measure.sh`)**: On-Demand base와 Spot surge로 나눈 이전 구성이다. AZ 장애와 급증을 쟀고 결과는 [measurements/eks](measurements/eks)에 있다. canary는 `WebApp`의 `version`을 바꾸면 시작한다.
+- **외부 신호(`collector`)**: Hacker News API와 Bluesky Jetstream만 실제로 연결한다. 둘 다 키가 없다. X와 Threads는 공식 응답 형식에 맞춘 **재생 데이터**이고 메트릭에 `mode="replay"`로 표시된다. 예매 앱의 소문도 재생 데이터(`bench/rumours.json`)다. 본문과 작성자는 저장하지 않는다.
+- **앱 하나로 묶은 배포(`kro/fare-app-rgd.yaml`)와 IPv6(`terraform/ipv6`)**: EKS에서 재지 않았다.
+
+## 로컬 시험
+
+```bash
+(cd app && go test ./...); (cd bench && python3 -m unittest)
+python3 tests/local_ownership.py measurements/local/ownership.json   # kwok + kro + Argo Rollouts
+python3 tests/local_booster.py app/app measurements/local/booster.json
+```
+
+## 라이선스
+
+[MIT-0](LICENSE)

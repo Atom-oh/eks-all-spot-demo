@@ -1,0 +1,6 @@
+{
+ "_": "Replay data made up for this lab, not collected from anybody. Seconds relative to the time the rumour names (T). Between two points authors and mentions change linearly. 'named' is the share of authors who name the time.",
+ "true":     [[-3600, 5, 6, 0], [-481, 5, 6, 0], [-480, 18, 22, 0.5], [-370, 24, 30, 0.6], [-360, 50, 70, 0.6], [-120, 300, 420, 0.6], [300, 350, 500, 0.6], [420, 20, 25, 0], [600, 5, 6, 0], [7200, 5, 6, 0]],
+ "none":     [[-3600, 5, 6, 0], [7200, 5, 6, 0]],
+ "inflated": [[-3600, 5, 6, 0], [-481, 5, 6, 0], [-480, 6, 200, 1], [-120, 7, 3000, 1], [300, 7, 3000, 1], [420, 5, 6, 0], [7200, 5, 6, 0]]
+}

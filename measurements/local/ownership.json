@@ -1,0 +1,246 @@
+{
+ "deploy_healthy_s": 0.9,
+ "ready_stable": {
+  "a": 3,
+  "b": 3,
+  "c": 3
+ },
+ "scaledobject_a": {
+  "maxReplicaCount": 8,
+  "minReplicaCount": 1,
+  "triggers": [
+   {
+    "metadata": {
+     "query": "clamp_min(sum(web_inflight{zone=\"zone-a\"}) - 4 * (count(web_inflight{zone=\"zone-a\",tier=\"base\"}) or vector(0)), 0) * 1",
+     "serverAddress": "http://prometheus.monitoring.svc.cluster.local:9090",
+     "threshold": "4"
+    },
+    "name": "inflight",
+    "type": "prometheus"
+   },
+   {
+    "metadata": {
+     "query": "clamp_min(sum(rate(istio_requests_total{reporter=\"destination\",destination_canonical_service=\"web\",zone=\"zone-a\"}[20s])) - 60 * (count(web_inflight{zone=\"zone-a\",tier=\"base\"}) or vector(0)), 0) * 0",
+     "serverAddress": "http://prometheus.monitoring.svc.cluster.local:9090",
+     "threshold": "60"
+    },
+    "name": "istio-rps",
+    "type": "prometheus"
+   },
+   {
+    "metadata": {
+     "query": "(max(external_signal_extra_pods_per_zone) or vector(0)) * 0",
+     "serverAddress": "http://prometheus.monitoring.svc.cluster.local:9090",
+     "threshold": "1"
+    },
+    "name": "external",
+    "type": "prometheus"
+   }
+  ]
+ },
+ "hpa_owned_replicas_kept": {
+  "a": 4,
+  "b": 3,
+  "c": 0
+ },
+ "boost_b3_min": {
+  "a": 1,
+  "b": 4,
+  "c": 1
+ },
+ "good_canary": {
+  "weights_phase_step": [
+   [
+    [
+     100,
+     0
+    ],
+    "Healthy",
+    7
+   ],
+   [
+    [
+     100,
+     0
+    ],
+    "Progressing",
+    0
+   ],
+   [
+    [
+     90,
+     10
+    ],
+    "Progressing",
+    2
+   ],
+   [
+    [
+     90,
+     10
+    ],
+    "Progressing",
+    3
+   ],
+   [
+    [
+     80,
+     20
+    ],
+    "Progressing",
+    5
+   ],
+   [
+    [
+     80,
+     20
+    ],
+    "Progressing",
+    6
+   ],
+   [
+    [
+     0,
+     100
+    ],
+    "Healthy",
+    7
+   ],
+   [
+    [
+     100,
+     0
+    ],
+    "Healthy",
+    7
+   ]
+  ],
+  "min_ready_stable_per_zone": {
+   "a": 6,
+   "b": 5,
+   "c": 2
+  },
+  "ready_in_canary_subset_while_weight_100": [
+   [
+    1797943048.4,
+    {
+     "a": 6,
+     "b": 5,
+     "c": 2
+    }
+   ]
+  ]
+ },
+ "after_good": {
+  "spot": {
+   "web-spot-a": "web:v2",
+   "web-spot-b": "web:v2",
+   "web-spot-c": "web:v2"
+  },
+  "replicas": {
+   "a": 4,
+   "b": 3,
+   "c": 0
+  },
+  "real_dr_subsets": [
+   {
+    "labels": {
+     "track": "stable"
+    },
+    "name": "stable"
+   },
+   {
+    "labels": {
+     "version": "v2"
+    },
+    "name": "canary"
+   }
+  ],
+  "decoy_subsets": [
+   {
+    "labels": {
+     "app": "web",
+     "rollouts-pod-template-hash": "5876c979cc"
+    },
+    "name": "stable"
+   },
+   {
+    "labels": {
+     "app": "web",
+     "rollouts-pod-template-hash": "5876c979cc"
+    },
+    "name": "canary"
+   }
+  ]
+ },
+ "bad_canary": {
+  "weights_phase_step": [
+   [
+    [
+     100,
+     0
+    ],
+    "Healthy",
+    7
+   ],
+   [
+    [
+     100,
+     0
+    ],
+    "Progressing",
+    1
+   ],
+   [
+    [
+     90,
+     10
+    ],
+    "Progressing",
+    2
+   ],
+   [
+    [
+     90,
+     10
+    ],
+    "Degraded",
+    0
+   ],
+   [
+    [
+     100,
+     0
+    ],
+    "Degraded",
+    0
+   ]
+  ],
+  "min_ready_stable_per_zone": {
+   "a": 6,
+   "b": 5,
+   "c": 2
+  },
+  "ready_in_canary_subset_while_weight_100": []
+ },
+ "after_bad": {
+  "spot": {
+   "web-spot-a": "web:v2",
+   "web-spot-b": "web:v2",
+   "web-spot-c": "web:v2"
+  },
+  "weights": [
+   100,
+   0
+  ],
+  "stable": {
+   "a": 6,
+   "b": 5,
+   "c": 2
+  }
+ },
+ "vs_in_kro_reverted": {
+  "after_s": 0.1,
+  "generation": 3
+ }
+}

@@ -1,0 +1,63 @@
+# Optional. kubectl port-forward -n monitoring svc/grafana 3000  (no Ingress, no load balancer, anonymous read only)
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: grafana, namespace: monitoring}
+data:
+  ds.yaml: |
+    apiVersion: 1
+    datasources: [{name: Prometheus, uid: prom, type: prometheus, url: "http://prometheus.monitoring:9090", isDefault: true}]
+  dash.yaml: |
+    apiVersion: 1
+    providers: [{name: lab, type: file, options: {path: /dash}}]
+  zonal.json: |
+    {"uid":"zonal","title":"Zonal Spot service","schemaVersion":41,"refresh":"5s","time":{"from":"now-15m","to":"now"},"panels":[{"id":1,"type":"timeseries","title":"Failed requests seen by clients","gridPos":{"w":12,"h":8,"x":0,"y":0},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"percentunit","min":0,"custom":{"lineWidth":2,"fillOpacity":0,"stacking":{"mode":"none"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"zonal:client_error_ratio","legendFormat":"clients in {{zone}}"}]},{"id":2,"type":"timeseries","title":"p99 latency seen by clients","gridPos":{"w":12,"h":8,"x":12,"y":0},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"ms","min":0,"custom":{"lineWidth":2,"fillOpacity":0,"stacking":{"mode":"none"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"histogram_quantile(0.99, sum by (le,zone) (rate(istio_request_duration_milliseconds_bucket{reporter=\"source\",destination_canonical_service=\"web\"}[30s])))","legendFormat":"clients in {{zone}}"}]},{"id":3,"type":"timeseries","title":"Ready Pods per zone and tier","gridPos":{"w":12,"h":8,"x":0,"y":8},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"short","min":0,"custom":{"lineWidth":2,"fillOpacity":15,"stacking":{"mode":"normal"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"zonal:web_pods_ready","legendFormat":"{{zone}} {{tier}}"}]},{"id":4,"type":"timeseries","title":"Requests in flight per ready Pod (target 7, limit 10)","gridPos":{"w":12,"h":8,"x":12,"y":8},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"short","min":0,"custom":{"lineWidth":2,"fillOpacity":0,"stacking":{"mode":"none"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"sum by (zone) (web_inflight) / count by (zone) (web_inflight)","legendFormat":"{{zone}}"}]},{"id":5,"type":"timeseries","title":"Requests answered per receiving zone","gridPos":{"w":12,"h":8,"x":0,"y":16},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"reqps","min":0,"custom":{"lineWidth":2,"fillOpacity":15,"stacking":{"mode":"normal"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"sum by (zone) (rate(istio_requests_total{reporter=\"destination\",destination_canonical_service=\"web\"}[20s]))","legendFormat":"{{zone}}"}]},{"id":6,"type":"timeseries","title":"Traffic per version (canary)","gridPos":{"w":12,"h":8,"x":12,"y":16},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"reqps","min":0,"custom":{"lineWidth":2,"fillOpacity":15,"stacking":{"mode":"normal"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"sum by (destination_version) (rate(istio_requests_total{reporter=\"source\",destination_canonical_service=\"web\"}[30s]))","legendFormat":"{{destination_version}}"}]},{"id":7,"type":"timeseries","title":"Nodes per pool and capacity type","gridPos":{"w":12,"h":8,"x":0,"y":24},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"short","min":0,"custom":{"lineWidth":2,"fillOpacity":15,"stacking":{"mode":"normal"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"count by (label_karpenter_sh_nodepool,label_karpenter_sh_capacity_type) (kube_node_labels)","legendFormat":"{{label_karpenter_sh_nodepool}} {{label_karpenter_sh_capacity_type}}"}]},{"id":8,"type":"timeseries","title":"HPA: current minimum and wanted Pods","gridPos":{"w":12,"h":8,"x":12,"y":24},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"short","min":0,"custom":{"lineWidth":2,"fillOpacity":0,"stacking":{"mode":"none"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"kube_horizontalpodautoscaler_spec_min_replicas{namespace=\"web\"}","legendFormat":"min {{horizontalpodautoscaler}}"},{"refId":"B","expr":"kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"web\"}","legendFormat":"wanted {{horizontalpodautoscaler}}"}]},{"id":9,"type":"timeseries","title":"Outside signal: mentions relative to baseline","gridPos":{"w":12,"h":8,"x":0,"y":32},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"short","min":0,"custom":{"lineWidth":2,"fillOpacity":0,"stacking":{"mode":"none"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"external_signal_ratio","legendFormat":"{{source}} ({{mode}})"},{"refId":"B","expr":"external_signal_extra_pods_per_zone","legendFormat":"extra Pods per zone"}]},{"id":10,"type":"timeseries","title":"Nodes being reclaimed or unreachable, firing alerts","gridPos":{"w":12,"h":8,"x":12,"y":32},"datasource":{"type":"prometheus","uid":"prom"},"fieldConfig":{"defaults":{"unit":"short","min":0,"custom":{"lineWidth":2,"fillOpacity":0,"stacking":{"mode":"none"}}},"overrides":[]},"options":{"legend":{"displayMode":"list","placement":"bottom"},"tooltip":{"mode":"multi"}},"targets":[{"refId":"A","expr":"count(zonal:infra_event) or vector(0)","legendFormat":"nodes"},{"refId":"B","expr":"count by (alertname) (ALERTS{alertstate=\"firing\"})","legendFormat":"{{alertname}}"}]}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: grafana, namespace: monitoring}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: grafana}}
+  template:
+    metadata: {labels: {app: grafana}}
+    spec:
+      nodeSelector: {zonal.lab/pool: system}
+      automountServiceAccountToken: false
+      containers:
+        - name: grafana
+          image: docker.io/grafana/grafana:13.4.0
+          env:
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "true"}
+            - {name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer}
+            - {name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true"}
+            - {name: GF_AUTH_BASIC_ENABLED, value: "false"}   # otherwise admin/admin still works on the API
+            - {name: GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: "true"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+          ports: [{containerPort: 3000}]
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, runAsNonRoot: true, runAsUser: 472, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: c, mountPath: /etc/grafana/provisioning/datasources/ds.yaml, subPath: ds.yaml}
+            - {name: c, mountPath: /etc/grafana/provisioning/dashboards/dash.yaml, subPath: dash.yaml}
+            - {name: c, mountPath: /dash/zonal.json, subPath: zonal.json}
+      volumes: [{name: c, configMap: {name: grafana}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: grafana, namespace: monitoring}
+spec: {selector: {app: grafana}, ports: [{port: 3000}]}
+---
+# No other Pod may talk to Grafana (port-forward comes from the node), and Grafana may only ask Prometheus.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: grafana, namespace: monitoring}
+spec:
+  podSelector: {matchLabels: {app: grafana}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to: [{podSelector: {matchLabels: {app: prometheus}}}]
+      ports: [{port: 9090}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]

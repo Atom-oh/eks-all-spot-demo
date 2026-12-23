@@ -1,0 +1,7 @@
+apiVersion: demo.lab/v1alpha1
+kind: WebApp
+metadata: {name: web, namespace: web}
+spec:
+  image: ${IMAGE}
+  version: v1
+  zones: {a: "${ZONE_A}", b: "${ZONE_B}", c: "${ZONE_C}"}

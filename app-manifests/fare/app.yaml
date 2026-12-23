@@ -1,0 +1,13 @@
+# The application as one resource. A new version: kubectl patch fareapp fare -n fare --type=merge -p '{"spec":{"version":"v2"}}'
+apiVersion: demo.lab/v1alpha1
+kind: FareApp
+metadata: {name: fare, namespace: fare}
+spec:
+  version: "${APP_TAG}"
+  image: "${IMAGE}"
+  table: "${TABLE}"
+  faults: "${FAULTS}"
+  zones: [{key: a, name: "${ZONE_A}"}, {key: b, name: "${ZONE_B}"}, {key: c, name: "${ZONE_C}"}]
+  services:
+    - {name: query, min: 3, max: 40}
+    - {name: book, min: 2, max: 8, gateShare: "0.1", writes: true}

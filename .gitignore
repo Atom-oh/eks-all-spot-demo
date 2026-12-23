@@ -1,0 +1,13 @@
+__pycache__/
+.terraform/
+*.tfstate*
+terraform.tfvars
+*.auto.tfvars*
+*.tfplan
+*.plan.json
+lab.env
+kubeconfig
+*.pem
+*.key
+/app/app
+.DS_Store

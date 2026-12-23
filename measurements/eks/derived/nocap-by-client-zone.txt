@@ -1,0 +1,10 @@
+Failed % by client zone, one zone without new instances (nocap, plan A, 5 min / after 120 s). Read from the load clients on 2026-12-22.
+limited a client a sent 223207 fail% 35.3 after 120s % 38.0
+limited a client b sent 223204 fail% 5.9 after 120s % 0.0
+limited a client c sent 223198 fail% 1.9 after 120s % 0.0
+limited b client a sent 223339 fail% 2.2 after 120s % 0.0
+limited b client b sent 223338 fail% 35.3 after 120s % 38.0
+limited b client c sent 223331 fail% 2.4 after 120s % 0.0
+limited c client a sent 223290 fail% 3.0 after 120s % 0.0
+limited c client b sent 223288 fail% 3.2 after 120s % 0.0
+limited c client c sent 223282 fail% 35.2 after 120s % 38.0

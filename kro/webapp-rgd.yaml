@@ -1,0 +1,402 @@
+# One application, bundled with kro. Field ownership (every field has exactly one writer):
+#   people / GitOps      WebApp.spec.{image,version,base,spot,signals,...}
+#   canary promoter Job  WebApp.spec.spotVersions.*        (zone by zone, last canary step)
+#   plan B controller    WebApp.spec.boost.*               (temporary extra minimum per zone)
+#   KEDA's HPA           Deployment web-spot-*.spec.replicas  (left out of the template on purpose)
+#   Argo Rollouts        VirtualService weights            (routing.yaml, outside kro on purpose)
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata: {name: webapp}
+spec:
+  schema:
+    apiVersion: v1alpha1
+    group: demo.lab
+    kind: WebApp
+    spec:
+      image: string | required=true      # repository only, the tag is "version"
+      version: string | required=true
+      spotVersions:
+        a: string | default=""
+        b: string | default=""
+        c: string | default=""
+      zones:
+        a: string | required=true
+        b: string | required=true
+        c: string | required=true
+      base:
+        replicas: integer | default=6
+      spot:
+        min: integer | default=1
+        max: integer | default=14
+      boost:
+        a: integer | default=0
+        b: integer | default=0
+        c: integer | default=0
+      sameZone: boolean | default=true
+      targetInflight: integer | default=7
+      targetRps: integer | default=70
+      # 1 = the signal takes part in scaling, 0 = it is multiplied away
+      signals:
+        inflight: integer | default=1
+        istio: integer | default=0
+        external: integer | default=0
+      prometheus: string | default="http://prometheus.monitoring.svc.cluster.local:9090"
+    status:
+      baseReady: ${base.status.?readyReplicas.orValue(0)}
+  resources:
+    - id: service
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata: {name: web}
+        spec:
+          # only effective without a DestinationRule localityLbSetting; both agree here
+          trafficDistribution: PreferSameZone
+          selector: {app: web}
+          ports: [{name: http, port: 80, targetPort: 8080}]
+    - id: destinationRule
+      template:
+        apiVersion: networking.istio.io/v1
+        kind: DestinationRule
+        metadata: {name: web}
+        spec:
+          host: web.${schema.metadata.namespace}.svc.cluster.local
+          trafficPolicy:
+            loadBalancer:
+              simple: LEAST_REQUEST
+              localityLbSetting: {enabled: "${schema.spec.sameZone}"}
+            connectionPool: {tcp: {connectTimeout: 500ms}}
+            # Eject a Pod only when it cannot be reached or does not answer (a dark zone), never because it answers 503.
+            # Counting 503 made an overloaded zone eject Pod after Pod until none was left, requests in flight fell to
+            # zero and KEDA scaled *in* during the surge (measurements/eks/P-surge-*, 91 % failed).
+            outlierDetection:
+              splitExternalLocalOriginErrors: true
+              consecutiveLocalOriginFailures: 3
+              consecutive5xxErrors: 0
+              consecutiveGatewayErrors: 0
+              interval: 2s
+              baseEjectionTime: 15s
+              # the default 10% never empties a zone, so requests would not fail over (stage 0, H4)
+              maxEjectionPercent: 100
+          subsets:
+            - {name: stable, labels: {track: stable}}
+            # By version, not by track: when Rollouts ends a canary it sends 100% to this subset for a moment,
+            # and by then the promoted Spot Pods must be in it as well.
+            - {name: canary, labels: {version: "${schema.spec.version}"}}
+    - id: base
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: Rollout
+        metadata: {name: web-base}
+        spec:
+          replicas: ${schema.spec.base.replicas}
+          revisionHistoryLimit: 2
+          progressDeadlineSeconds: 600
+          progressDeadlineAbort: true
+          selector: {matchLabels: {app: web, tier: base}}
+          strategy:
+            canary:
+              maxSurge: 3
+              maxUnavailable: 0
+              scaleDownDelaySeconds: 30
+              stableMetadata: {labels: {track: stable}}
+              canaryMetadata: {labels: {track: canary}}
+              trafficRouting:
+                istio:
+                  virtualService: {name: web, routes: [primary]}
+                  destinationRule: {name: web-rollouts-hashes, stableSubsetName: stable, canarySubsetName: canary}
+              steps:
+                # one canary Pod per zone; the weight never exceeds the canary share of all Pods
+                - setCanaryScale: {replicas: 3}
+                - setWeight: 10
+                - analysis: {templates: [{templateName: web-canary}], args: [{name: version, value: "${schema.spec.version}"}]}
+                - setCanaryScale: {replicas: 6}
+                - setWeight: 20
+                - analysis: {templates: [{templateName: web-canary}], args: [{name: version, value: "${schema.spec.version}"}]}
+                - analysis:
+                    templates: [{templateName: web-promote-spot}]
+                    args: [{name: version, value: "${schema.spec.version}"}]
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: web, tier: base, version: "${schema.spec.version}"}
+            spec:
+              serviceAccountName: web
+              terminationGracePeriodSeconds: 45
+              nodeSelector: {zonal.lab/pool: base}
+              topologySpreadConstraints:
+                - {maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: DoNotSchedule, nodeTaintsPolicy: Honor, matchLabelKeys: [rollouts-pod-template-hash], labelSelector: {matchLabels: {app: web, tier: base}}}
+                - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, nodeTaintsPolicy: Honor, labelSelector: {matchLabels: {app: web}}}
+              containers: 
+                - name: web
+                  image: '${schema.spec.image + ":" + schema.spec.version}'
+                  args: [web]
+                  env:
+                    - {name: VERSION, value: "${schema.spec.version}"}
+                    - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+                    - {name: TIER, valueFrom: {fieldRef: {fieldPath: "metadata.labels['tier']"}}}
+                    # Kubernetes copies the zone label of the node to the Pod; no webhook, no node lookup
+                    - {name: ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+                  ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+                  readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+                  lifecycle: {preStop: {sleep: {seconds: 10}}}
+                  resources: {requests: {cpu: 400m, memory: 128Mi}, limits: {memory: 128Mi}}
+                  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+    - id: pdbBase
+      template:
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        metadata: {name: web-base}
+        spec: {maxUnavailable: 1, selector: {matchLabels: {app: web, tier: base}}}
+    - id: spotA
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: web-spot-a}
+        spec:
+          # replicas is owned by the HPA that KEDA creates
+          revisionHistoryLimit: 2
+          strategy: {rollingUpdate: {maxSurge: 25%, maxUnavailable: 0}}
+          selector: {matchLabels: {app: web, tier: spot, spot-zone: a}}
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: web, tier: spot, spot-zone: a, track: stable, version: '${schema.spec.spotVersions.a != "" ? schema.spec.spotVersions.a : schema.spec.version}'}
+            spec:
+              serviceAccountName: web
+              terminationGracePeriodSeconds: 45
+              # pool "surge" = Spot NodePool first, On-Demand overflow NodePool when Spot cannot be bought
+              nodeSelector: {zonal.lab/pool: surge, topology.kubernetes.io/zone: "${schema.spec.zones.a}"}
+              tolerations: [{key: zonal.lab/surge, operator: Exists, effect: NoSchedule}]
+              topologySpreadConstraints:
+                - {maxSkew: 2, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, nodeTaintsPolicy: Honor, labelSelector: {matchLabels: {app: web, spot-zone: a}}}
+              containers: 
+                - name: web
+                  image: '${schema.spec.image + ":" + (schema.spec.spotVersions.a != "" ? schema.spec.spotVersions.a : schema.spec.version)}'
+                  args: [web]
+                  env:
+                    - {name: VERSION, value: '${schema.spec.spotVersions.a != "" ? schema.spec.spotVersions.a : schema.spec.version}'}
+                    - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+                    - {name: TIER, valueFrom: {fieldRef: {fieldPath: "metadata.labels['tier']"}}}
+                    # Kubernetes copies the zone label of the node to the Pod; no webhook, no node lookup
+                    - {name: ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+                  ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+                  readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+                  lifecycle: {preStop: {sleep: {seconds: 10}}}
+                  resources: {requests: {cpu: 400m, memory: 128Mi}, limits: {memory: 128Mi}}
+                  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+    - id: scalerA
+      template:
+        apiVersion: keda.sh/v1alpha1
+        kind: ScaledObject
+        metadata: {name: web-spot-a}
+        spec:
+          scaleTargetRef: {name: "${spotA.metadata.name}"}
+          pollingInterval: 5
+          minReplicaCount: >-
+            ${schema.spec.spot.min + schema.spec.boost.a > schema.spec.spot.max ? schema.spec.spot.max : schema.spec.spot.min + schema.spec.boost.a}
+          maxReplicaCount: ${schema.spec.spot.max}
+          advanced:
+            horizontalPodAutoscalerConfig:
+              behavior:
+                scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Percent, value: 100, periodSeconds: 15}, {type: Pods, value: 4, periodSeconds: 15}]}
+                scaleDown: {stabilizationWindowSeconds: 120, policies: [{type: Percent, value: 25, periodSeconds: 30}]}
+          # Every query asks for the load this zone has beyond what its On-Demand base Pods carry.
+          # The base has no autoscaler, so one metric never scales two objects.
+          triggers:
+            - type: prometheus
+              name: inflight
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetInflight)}
+                query: >-
+                  ${'clamp_min(sum(web_inflight{zone="' + schema.spec.zones.a + '"}) - ' + string(schema.spec.targetInflight) + ' * (count(web_inflight{zone="' + schema.spec.zones.a + '",tier="base"}) or vector(0)), 0) * ' + string(schema.spec.signals.inflight)}
+            - type: prometheus
+              name: istio-rps
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetRps)}
+                query: >-
+                  ${'clamp_min(sum(rate(istio_requests_total{reporter="destination",destination_canonical_service="web",zone="' + schema.spec.zones.a + '"}[20s])) - ' + string(schema.spec.targetRps) + ' * (count(web_inflight{zone="' + schema.spec.zones.a + '",tier="base"}) or vector(0)), 0) * ' + string(schema.spec.signals.istio)}
+            - type: prometheus
+              name: external
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: "1"
+                # an absent series (collector or feed down) means zero extra Pods, never fewer Pods
+                query: >-
+                  ${'(max(external_signal_extra_pods_per_zone) or vector(0)) * ' + string(schema.spec.signals.external)}
+    - id: pdbA
+      template:
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        metadata: {name: web-spot-a}
+        spec: {maxUnavailable: 25%, selector: {matchLabels: {app: web, tier: spot, spot-zone: a}}}
+    - id: spotB
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: web-spot-b}
+        spec:
+          # replicas is owned by the HPA that KEDA creates
+          revisionHistoryLimit: 2
+          strategy: {rollingUpdate: {maxSurge: 25%, maxUnavailable: 0}}
+          selector: {matchLabels: {app: web, tier: spot, spot-zone: b}}
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: web, tier: spot, spot-zone: b, track: stable, version: '${schema.spec.spotVersions.b != "" ? schema.spec.spotVersions.b : schema.spec.version}'}
+            spec:
+              serviceAccountName: web
+              terminationGracePeriodSeconds: 45
+              # pool "surge" = Spot NodePool first, On-Demand overflow NodePool when Spot cannot be bought
+              nodeSelector: {zonal.lab/pool: surge, topology.kubernetes.io/zone: "${schema.spec.zones.b}"}
+              tolerations: [{key: zonal.lab/surge, operator: Exists, effect: NoSchedule}]
+              topologySpreadConstraints:
+                - {maxSkew: 2, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, nodeTaintsPolicy: Honor, labelSelector: {matchLabels: {app: web, spot-zone: b}}}
+              containers: 
+                - name: web
+                  image: '${schema.spec.image + ":" + (schema.spec.spotVersions.b != "" ? schema.spec.spotVersions.b : schema.spec.version)}'
+                  args: [web]
+                  env:
+                    - {name: VERSION, value: '${schema.spec.spotVersions.b != "" ? schema.spec.spotVersions.b : schema.spec.version}'}
+                    - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+                    - {name: TIER, valueFrom: {fieldRef: {fieldPath: "metadata.labels['tier']"}}}
+                    # Kubernetes copies the zone label of the node to the Pod; no webhook, no node lookup
+                    - {name: ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+                  ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+                  readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+                  lifecycle: {preStop: {sleep: {seconds: 10}}}
+                  resources: {requests: {cpu: 400m, memory: 128Mi}, limits: {memory: 128Mi}}
+                  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+    - id: scalerB
+      template:
+        apiVersion: keda.sh/v1alpha1
+        kind: ScaledObject
+        metadata: {name: web-spot-b}
+        spec:
+          scaleTargetRef: {name: "${spotB.metadata.name}"}
+          pollingInterval: 5
+          minReplicaCount: >-
+            ${schema.spec.spot.min + schema.spec.boost.b > schema.spec.spot.max ? schema.spec.spot.max : schema.spec.spot.min + schema.spec.boost.b}
+          maxReplicaCount: ${schema.spec.spot.max}
+          advanced:
+            horizontalPodAutoscalerConfig:
+              behavior:
+                scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Percent, value: 100, periodSeconds: 15}, {type: Pods, value: 4, periodSeconds: 15}]}
+                scaleDown: {stabilizationWindowSeconds: 120, policies: [{type: Percent, value: 25, periodSeconds: 30}]}
+          # Every query asks for the load this zone has beyond what its On-Demand base Pods carry.
+          # The base has no autoscaler, so one metric never scales two objects.
+          triggers:
+            - type: prometheus
+              name: inflight
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetInflight)}
+                query: >-
+                  ${'clamp_min(sum(web_inflight{zone="' + schema.spec.zones.b + '"}) - ' + string(schema.spec.targetInflight) + ' * (count(web_inflight{zone="' + schema.spec.zones.b + '",tier="base"}) or vector(0)), 0) * ' + string(schema.spec.signals.inflight)}
+            - type: prometheus
+              name: istio-rps
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetRps)}
+                query: >-
+                  ${'clamp_min(sum(rate(istio_requests_total{reporter="destination",destination_canonical_service="web",zone="' + schema.spec.zones.b + '"}[20s])) - ' + string(schema.spec.targetRps) + ' * (count(web_inflight{zone="' + schema.spec.zones.b + '",tier="base"}) or vector(0)), 0) * ' + string(schema.spec.signals.istio)}
+            - type: prometheus
+              name: external
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: "1"
+                # an absent series (collector or feed down) means zero extra Pods, never fewer Pods
+                query: >-
+                  ${'(max(external_signal_extra_pods_per_zone) or vector(0)) * ' + string(schema.spec.signals.external)}
+    - id: pdbB
+      template:
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        metadata: {name: web-spot-b}
+        spec: {maxUnavailable: 25%, selector: {matchLabels: {app: web, tier: spot, spot-zone: b}}}
+    - id: spotC
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: web-spot-c}
+        spec:
+          # replicas is owned by the HPA that KEDA creates
+          revisionHistoryLimit: 2
+          strategy: {rollingUpdate: {maxSurge: 25%, maxUnavailable: 0}}
+          selector: {matchLabels: {app: web, tier: spot, spot-zone: c}}
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: web, tier: spot, spot-zone: c, track: stable, version: '${schema.spec.spotVersions.c != "" ? schema.spec.spotVersions.c : schema.spec.version}'}
+            spec:
+              serviceAccountName: web
+              terminationGracePeriodSeconds: 45
+              # pool "surge" = Spot NodePool first, On-Demand overflow NodePool when Spot cannot be bought
+              nodeSelector: {zonal.lab/pool: surge, topology.kubernetes.io/zone: "${schema.spec.zones.c}"}
+              tolerations: [{key: zonal.lab/surge, operator: Exists, effect: NoSchedule}]
+              topologySpreadConstraints:
+                - {maxSkew: 2, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, nodeTaintsPolicy: Honor, labelSelector: {matchLabels: {app: web, spot-zone: c}}}
+              containers: 
+                - name: web
+                  image: '${schema.spec.image + ":" + (schema.spec.spotVersions.c != "" ? schema.spec.spotVersions.c : schema.spec.version)}'
+                  args: [web]
+                  env:
+                    - {name: VERSION, value: '${schema.spec.spotVersions.c != "" ? schema.spec.spotVersions.c : schema.spec.version}'}
+                    - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+                    - {name: TIER, valueFrom: {fieldRef: {fieldPath: "metadata.labels['tier']"}}}
+                    # Kubernetes copies the zone label of the node to the Pod; no webhook, no node lookup
+                    - {name: ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+                  ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+                  readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+                  lifecycle: {preStop: {sleep: {seconds: 10}}}
+                  resources: {requests: {cpu: 400m, memory: 128Mi}, limits: {memory: 128Mi}}
+                  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+    - id: scalerC
+      template:
+        apiVersion: keda.sh/v1alpha1
+        kind: ScaledObject
+        metadata: {name: web-spot-c}
+        spec:
+          scaleTargetRef: {name: "${spotC.metadata.name}"}
+          pollingInterval: 5
+          minReplicaCount: >-
+            ${schema.spec.spot.min + schema.spec.boost.c > schema.spec.spot.max ? schema.spec.spot.max : schema.spec.spot.min + schema.spec.boost.c}
+          maxReplicaCount: ${schema.spec.spot.max}
+          advanced:
+            horizontalPodAutoscalerConfig:
+              behavior:
+                scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Percent, value: 100, periodSeconds: 15}, {type: Pods, value: 4, periodSeconds: 15}]}
+                scaleDown: {stabilizationWindowSeconds: 120, policies: [{type: Percent, value: 25, periodSeconds: 30}]}
+          # Every query asks for the load this zone has beyond what its On-Demand base Pods carry.
+          # The base has no autoscaler, so one metric never scales two objects.
+          triggers:
+            - type: prometheus
+              name: inflight
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetInflight)}
+                query: >-
+                  ${'clamp_min(sum(web_inflight{zone="' + schema.spec.zones.c + '"}) - ' + string(schema.spec.targetInflight) + ' * (count(web_inflight{zone="' + schema.spec.zones.c + '",tier="base"}) or vector(0)), 0) * ' + string(schema.spec.signals.inflight)}
+            - type: prometheus
+              name: istio-rps
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetRps)}
+                query: >-
+                  ${'clamp_min(sum(rate(istio_requests_total{reporter="destination",destination_canonical_service="web",zone="' + schema.spec.zones.c + '"}[20s])) - ' + string(schema.spec.targetRps) + ' * (count(web_inflight{zone="' + schema.spec.zones.c + '",tier="base"}) or vector(0)), 0) * ' + string(schema.spec.signals.istio)}
+            - type: prometheus
+              name: external
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: "1"
+                # an absent series (collector or feed down) means zero extra Pods, never fewer Pods
+                query: >-
+                  ${'(max(external_signal_extra_pods_per_zone) or vector(0)) * ' + string(schema.spec.signals.external)}
+    - id: pdbC
+      template:
+        apiVersion: policy/v1
+        kind: PodDisruptionBudget
+        metadata: {name: web-spot-c}
+        spec: {maxUnavailable: 25%, selector: {matchLabels: {app: web, tier: spot, spot-zone: c}}}

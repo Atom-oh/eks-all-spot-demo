@@ -1,0 +1,117 @@
+# One resource for the whole application. The user changes spec.version once; everything else follows.
+# FareApp -> (services x zones) ZonalService -> Deployment, temporary Deployment, ScaledObject.
+# A collection (forEach) and not six written-out resources: the six differ only in zone and service, and one more zone is
+# one more line in spec.zones. Chaining is used as well: each item is an instance of the ZonalService graph.
+#
+# Field owners
+#   spec.version            the user: what should run
+#   spec.rollout.versions   the promoter: what runs in each zone right now. It moves one zone at a time.
+# kro copies the second one into the zones, so it never undoes a rollout that is half way, and a change of spec.version
+# alone changes no zone. Before the promoter has written anything (a new installation) every zone gets spec.version.
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata: {name: fareapp}
+spec:
+  schema:
+    apiVersion: v1alpha1
+    group: demo.lab
+    kind: FareApp
+    types:
+      Zone:
+        key: string | required=true
+        name: string | required=true
+      Service:
+        name: string | required=true
+        min: integer | required=true
+        max: integer | required=true
+        gateShare: string | default="0.9"
+        writes: boolean | default=false   # writes bookings, so it gets the table
+    spec:
+      version: string | required=true
+      image: string | required=true
+      table: string | required=true
+      faults: string | default=""
+      zones: "[]Zone | required=true"
+      services: "[]Service | required=true"
+      signals:
+        rumour: integer | default=1
+        gate: integer | default=0
+      rollout:
+        versions: "map[string]string | default={}"
+    status:
+      zones: '${services.map(s, s.metadata.name + "=" + s.spec.version)}'
+  resources:
+    - id: services
+      forEach:
+        - svc: ${schema.spec.services}
+        - zone: ${schema.spec.zones}
+      template:
+        apiVersion: demo.lab/v1alpha1
+        kind: ZonalService
+        metadata: {name: "${svc.name}-${zone.key}"}
+        spec:
+          svc: ${svc.name}
+          key: ${zone.key}
+          zone: ${zone.name}
+          image: ${schema.spec.image}
+          version: '${zone.key in schema.spec.rollout.versions ? schema.spec.rollout.versions[zone.key] : schema.spec.version}'
+          table: '${svc.writes ? schema.spec.table : ""}'
+          faults: '${svc.writes ? schema.spec.faults : ""}'
+          min: ${svc.min}
+          max: ${svc.max}
+          gateShare: ${svc.gateShare}
+          signals: {rumour: "${schema.spec.signals.rumour}", gate: "${schema.spec.signals.gate}"}
+    # The canary: one more Pod per service that always runs spec.version, in whatever zone has room. It sits behind the same
+    # Service, so it gets the share of one Pod of its zone. When spec.version changes, Rollouts starts a second Pod with the
+    # new version next to it, compares the two versions, and only then the promoter moves the zones, one by one.
+    - id: canary
+      forEach:
+        - svc: ${schema.spec.services}
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: Rollout
+        metadata: {name: "canary-${svc.name}"}
+        spec:
+          replicas: 1
+          revisionHistoryLimit: 2
+          progressDeadlineSeconds: 600
+          selector: {matchLabels: {app: fare, svc: "${svc.name}", role: canary}}
+          strategy:
+            canary:
+              maxSurge: 1
+              maxUnavailable: 0
+              steps:
+                - setWeight: 50     # one old and one new Pod
+                - analysis:
+                    templates: [{templateName: fare-canary}]
+                    args: [{name: version, value: "${schema.spec.version}"}, {name: svc, value: "${svc.name}"}]
+                - analysis:         # the Job of the first service leads, the others wait for the result
+                    templates: [{templateName: fare-ship}]
+                    args: [{name: version, value: "${schema.spec.version}"}, {name: role, value: '${svc.name == schema.spec.services[0].name ? "lead" : "follow"}'}]
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: fare, svc: "${svc.name}", role: canary, version: "${schema.spec.version}"}
+            spec:
+              serviceAccountName: app
+              terminationGracePeriodSeconds: 75
+              nodeSelector: {zonal.lab/pool: app}
+              tolerations: [{key: zonal.lab/app, operator: Exists, effect: NoSchedule}]
+              containers:
+                - name: app
+                  image: '${schema.spec.image + ":" + schema.spec.version}'
+                  args: [web]
+                  env:
+                    - {name: VERSION, value: "${schema.spec.version}"}
+                    - {name: TIER, valueFrom: {fieldRef: {fieldPath: "metadata.labels['role']"}}}
+                    - {name: ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+                    - {name: METRIC, value: fare}
+                    - {name: TABLE, value: '${svc.writes ? schema.spec.table : ""}'}
+                    - {name: DRAIN, value: 55s}
+                    - {name: FAULTS, value: '${svc.writes ? schema.spec.faults : ""}'}
+                    - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: gate, key: control}}}
+                  ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+                  readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+                  lifecycle: {preStop: {sleep: {seconds: 10}}}
+                  resources: {requests: {cpu: 400m, memory: 128Mi}, limits: {memory: 128Mi}}
+                  securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

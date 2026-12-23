@@ -1,0 +1,30 @@
+# The normal form. Applied only if missing (scripts/04-fare.sh), because the guard owns it afterwards.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: query-a, namespace: fare}
+spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: query, zone-key: a, role: main}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: query-b, namespace: fare}
+spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: query, zone-key: b, role: main}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: query-c, namespace: fare}
+spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: query, zone-key: c, role: main}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: book-a, namespace: fare}
+spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: book, zone-key: a, role: main}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: book-b, namespace: fare}
+spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: book, zone-key: b, role: main}}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: book-c, namespace: fare}
+spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: book, zone-key: c, role: main}}}

@@ -1,0 +1,1178 @@
+[
+ {
+  "ami": "al2023",
+  "zone": "a",
+  "type": "c9g.large",
+  "pair": 1,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 20.0,
+  "node_ready": 31.0,
+  "pod_ready": 44.0,
+  "pod_scheduled": 31.0,
+  "agents_ready": 37.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 6.083,
+    "with_waiting_s": 6.083
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.683,
+    "with_waiting_s": 0.684
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 3.451,
+    "with_waiting_s": 3.451
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.267,
+    "with_waiting_s": 1.267
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.931,
+    "with_waiting_s": 0.931
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.226,
+    "with_waiting_s": 0.226
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 3.486,
+    "with_waiting_s": 3.486
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 1.371,
+    "with_waiting_s": 1.371
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "a",
+  "type": "c9g.large",
+  "pair": 1,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 10.0,
+  "node_ready": 23.0,
+  "pod_ready": 33.0,
+  "pod_scheduled": 23.0,
+  "agents_ready": 28.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.506,
+    "with_waiting_s": 5.507
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.599,
+    "with_waiting_s": 0.599
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 4.746,
+    "with_waiting_s": 4.747
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 0.996,
+    "with_waiting_s": 0.996
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.753,
+    "with_waiting_s": 0.753
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.086,
+    "with_waiting_s": 0.086
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 2.326,
+    "with_waiting_s": 2.326
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 3.849,
+    "with_waiting_s": 3.849
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "a",
+  "type": "c9g.large",
+  "pair": 2,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 9.0,
+  "node_ready": 22.0,
+  "pod_ready": 37.0,
+  "pod_scheduled": 22.0,
+  "agents_ready": 27.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.458,
+    "with_waiting_s": 5.458
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.493,
+    "with_waiting_s": 0.493
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 3.249,
+    "with_waiting_s": 3.249
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.183,
+    "with_waiting_s": 1.183
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.781,
+    "with_waiting_s": 0.781
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.082,
+    "with_waiting_s": 0.082
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 5.616,
+    "with_waiting_s": 5.616
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 5.584,
+    "with_waiting_s": 5.584
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "a",
+  "type": "c9g.large",
+  "pair": 2,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 1.0,
+  "registered": 16.0,
+  "node_ready": 27.0,
+  "pod_ready": 38.0,
+  "pod_scheduled": 27.0,
+  "agents_ready": 35.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.579,
+    "with_waiting_s": 5.579
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.651,
+    "with_waiting_s": 0.651
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 3.936,
+    "with_waiting_s": 3.936
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.17,
+    "with_waiting_s": 1.17
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.925,
+    "with_waiting_s": 0.925
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.536,
+    "with_waiting_s": 0.536
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 3.946,
+    "with_waiting_s": 3.946
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 1.886,
+    "with_waiting_s": 1.886
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "a",
+  "type": "c8g.large",
+  "pair": 3,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 19.0,
+  "node_ready": 30.0,
+  "pod_ready": 43.0,
+  "pod_scheduled": 30.0,
+  "agents_ready": 36.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 6.63,
+    "with_waiting_s": 6.63
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.668,
+    "with_waiting_s": 0.668
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 3.854,
+    "with_waiting_s": 3.854
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.799,
+    "with_waiting_s": 1.799
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 2.047,
+    "with_waiting_s": 2.047
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.415,
+    "with_waiting_s": 0.415
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 3.91,
+    "with_waiting_s": 3.91
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 3.949,
+    "with_waiting_s": 3.949
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "a",
+  "type": "c8g.large",
+  "pair": 3,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 1.0,
+  "registered": 10.0,
+  "node_ready": 22.0,
+  "pod_ready": 34.0,
+  "pod_scheduled": 22.0,
+  "agents_ready": 27.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.859,
+    "with_waiting_s": 5.859
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.632,
+    "with_waiting_s": 0.632
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 4.584,
+    "with_waiting_s": 4.584
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.164,
+    "with_waiting_s": 1.164
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.774,
+    "with_waiting_s": 0.774
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.089,
+    "with_waiting_s": 0.089
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 5.101,
+    "with_waiting_s": 5.101
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 4.93,
+    "with_waiting_s": 4.931
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "a",
+  "type": "c8g.large",
+  "pair": 4,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 10.0,
+  "node_ready": 23.0,
+  "pod_ready": 34.0,
+  "pod_scheduled": 23.0,
+  "agents_ready": 28.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.004,
+    "with_waiting_s": 5.004
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.573,
+    "with_waiting_s": 0.573
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 3.506,
+    "with_waiting_s": 3.506
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.201,
+    "with_waiting_s": 1.201
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.782,
+    "with_waiting_s": 0.782
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.097,
+    "with_waiting_s": 0.097
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 4.85,
+    "with_waiting_s": 4.85
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 3.43,
+    "with_waiting_s": 3.43
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "a",
+  "type": "c8g.large",
+  "pair": 4,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 18.0,
+  "node_ready": 30.0,
+  "pod_ready": 40.0,
+  "pod_scheduled": 30.0,
+  "agents_ready": 37.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 6.433,
+    "with_waiting_s": 6.433
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.647,
+    "with_waiting_s": 0.647
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 5.125,
+    "with_waiting_s": 5.125
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.412,
+    "with_waiting_s": 1.412
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 1.979,
+    "with_waiting_s": 1.979
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.409,
+    "with_waiting_s": 0.409
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 5.139,
+    "with_waiting_s": 5.139
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 5.203,
+    "with_waiting_s": 5.203
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "b",
+  "type": "c9g.large",
+  "pair": 1,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 1.0,
+  "registered": 18.0,
+  "node_ready": 29.0,
+  "pod_ready": 43.0,
+  "pod_scheduled": 29.0,
+  "agents_ready": 33.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.77,
+    "with_waiting_s": 5.77
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.607,
+    "with_waiting_s": 0.607
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 2.424,
+    "with_waiting_s": 2.424
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.325,
+    "with_waiting_s": 1.325
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.926,
+    "with_waiting_s": 0.926
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.087,
+    "with_waiting_s": 0.087
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 3.098,
+    "with_waiting_s": 3.098
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 1.337,
+    "with_waiting_s": 1.337
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "b",
+  "type": "c9g.large",
+  "pair": 1,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 10.0,
+  "node_ready": 23.0,
+  "pod_ready": 33.0,
+  "pod_scheduled": 23.0,
+  "agents_ready": 30.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.255,
+    "with_waiting_s": 5.255
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.603,
+    "with_waiting_s": 0.603
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 4.694,
+    "with_waiting_s": 4.694
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.349,
+    "with_waiting_s": 1.349
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.888,
+    "with_waiting_s": 0.888
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.09,
+    "with_waiting_s": 0.09
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 5.566,
+    "with_waiting_s": 5.566
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 5.308,
+    "with_waiting_s": 5.308
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "b",
+  "type": "c9g.large",
+  "pair": 2,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 9.0,
+  "node_ready": 21.0,
+  "pod_ready": 35.0,
+  "pod_scheduled": 21.0,
+  "agents_ready": 27.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.293,
+    "with_waiting_s": 5.293
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.629,
+    "with_waiting_s": 0.629
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 4.827,
+    "with_waiting_s": 4.827
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.034,
+    "with_waiting_s": 1.034
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.787,
+    "with_waiting_s": 0.787
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.075,
+    "with_waiting_s": 0.075
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 3.583,
+    "with_waiting_s": 3.583
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 4.97,
+    "with_waiting_s": 4.97
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "b",
+  "type": "c9g.large",
+  "pair": 2,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 1.0,
+  "registered": 21.0,
+  "node_ready": 32.0,
+  "pod_ready": 43.0,
+  "pod_scheduled": 32.0,
+  "agents_ready": 39.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.787,
+    "with_waiting_s": 5.787
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.673,
+    "with_waiting_s": 0.673
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 2.572,
+    "with_waiting_s": 2.572
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.717,
+    "with_waiting_s": 1.717
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 1.036,
+    "with_waiting_s": 1.036
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.077,
+    "with_waiting_s": 0.077
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 1.831,
+    "with_waiting_s": 1.831
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 2.899,
+    "with_waiting_s": 2.899
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "b",
+  "type": "c8g.large",
+  "pair": 3,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 1.0,
+  "registered": 19.0,
+  "node_ready": 29.0,
+  "pod_ready": 44.0,
+  "pod_scheduled": 30.0,
+  "agents_ready": 35.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 6.823,
+    "with_waiting_s": 6.823
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.688,
+    "with_waiting_s": 0.688
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 2.842,
+    "with_waiting_s": 2.842
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.666,
+    "with_waiting_s": 1.667
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 1.99,
+    "with_waiting_s": 1.99
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.582,
+    "with_waiting_s": 0.583
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 3.588,
+    "with_waiting_s": 3.588
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 3.462,
+    "with_waiting_s": 3.462
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "b",
+  "type": "c8g.large",
+  "pair": 3,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 10.0,
+  "node_ready": 25.0,
+  "pod_ready": 37.0,
+  "pod_scheduled": 25.0,
+  "agents_ready": 32.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.722,
+    "with_waiting_s": 5.722
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.637,
+    "with_waiting_s": 0.637
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 4.739,
+    "with_waiting_s": 4.739
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 2.711,
+    "with_waiting_s": 2.711
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 1.086,
+    "with_waiting_s": 1.086
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.098,
+    "with_waiting_s": 0.098
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 6.073,
+    "with_waiting_s": 6.073
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 6.469,
+    "with_waiting_s": 6.469
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "b",
+  "type": "c8g.large",
+  "pair": 4,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 10.0,
+  "node_ready": 24.0,
+  "pod_ready": 34.0,
+  "pod_scheduled": 24.0,
+  "agents_ready": 30.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.643,
+    "with_waiting_s": 5.643
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.658,
+    "with_waiting_s": 0.658
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 2.778,
+    "with_waiting_s": 2.778
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.365,
+    "with_waiting_s": 1.365
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 1.036,
+    "with_waiting_s": 1.036
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.088,
+    "with_waiting_s": 0.088
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 4.925,
+    "with_waiting_s": 4.925
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 4.809,
+    "with_waiting_s": 4.809
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "b",
+  "type": "c8g.large",
+  "pair": 4,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 1.0,
+  "registered": 19.0,
+  "node_ready": 31.0,
+  "pod_ready": 44.0,
+  "pod_scheduled": 31.0,
+  "agents_ready": 35.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 6.534,
+    "with_waiting_s": 6.534
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.673,
+    "with_waiting_s": 0.673
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 3.443,
+    "with_waiting_s": 3.443
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.586,
+    "with_waiting_s": 1.586
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 1.138,
+    "with_waiting_s": 1.138
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.909,
+    "with_waiting_s": 0.909
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 3.514,
+    "with_waiting_s": 3.514
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 3.61,
+    "with_waiting_s": 3.61
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "c",
+  "type": "c9g.large",
+  "pair": 1,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 19.0,
+  "node_ready": 31.0,
+  "pod_ready": 42.0,
+  "pod_scheduled": 31.0,
+  "agents_ready": 35.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.717,
+    "with_waiting_s": 5.717
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.623,
+    "with_waiting_s": 0.623
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 2.876,
+    "with_waiting_s": 2.876
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.3,
+    "with_waiting_s": 1.3
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.865,
+    "with_waiting_s": 0.865
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 1.891,
+    "with_waiting_s": 1.891
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 4.839,
+    "with_waiting_s": 4.839
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 2.933,
+    "with_waiting_s": 2.933
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "c",
+  "type": "c9g.large",
+  "pair": 1,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 9.0,
+  "node_ready": 22.0,
+  "pod_ready": 45.0,
+  "pod_scheduled": 22.0,
+  "agents_ready": 29.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.566,
+    "with_waiting_s": 5.566
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.472,
+    "with_waiting_s": 0.472
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 5.99,
+    "with_waiting_s": 5.99
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.188,
+    "with_waiting_s": 1.188
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.764,
+    "with_waiting_s": 0.764
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.069,
+    "with_waiting_s": 0.069
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 6.112,
+    "with_waiting_s": 6.112
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 6.522,
+    "with_waiting_s": 6.522
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "c",
+  "type": "c9g.large",
+  "pair": 2,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 9.0,
+  "node_ready": 21.0,
+  "pod_ready": 32.0,
+  "pod_scheduled": 21.0,
+  "agents_ready": 27.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.19,
+    "with_waiting_s": 5.19
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.477,
+    "with_waiting_s": 0.477
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 4.523,
+    "with_waiting_s": 4.523
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.056,
+    "with_waiting_s": 1.056
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.73,
+    "with_waiting_s": 0.73
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.095,
+    "with_waiting_s": 0.095
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 4.837,
+    "with_waiting_s": 4.837
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 4.933,
+    "with_waiting_s": 4.933
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "c",
+  "type": "c9g.large",
+  "pair": 2,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 17.0,
+  "node_ready": 28.0,
+  "pod_ready": 56.0,
+  "pod_scheduled": 28.0,
+  "agents_ready": 34.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 5.534,
+    "with_waiting_s": 5.534
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.576,
+    "with_waiting_s": 0.576
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 2.79,
+    "with_waiting_s": 2.79
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.238,
+    "with_waiting_s": 1.238
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 2.307,
+    "with_waiting_s": 2.307
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.077,
+    "with_waiting_s": 0.077
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 2.118,
+    "with_waiting_s": 2.119
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 1.823,
+    "with_waiting_s": 1.823
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "c",
+  "type": "c8g.large",
+  "pair": 3,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 1.0,
+  "registered": 16.0,
+  "node_ready": 26.0,
+  "pod_ready": 41.0,
+  "pod_scheduled": 26.0,
+  "agents_ready": 32.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 6.116,
+    "with_waiting_s": 6.116
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.701,
+    "with_waiting_s": 0.701
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 4.26,
+    "with_waiting_s": 4.26
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.432,
+    "with_waiting_s": 1.432
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.974,
+    "with_waiting_s": 0.974
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.348,
+    "with_waiting_s": 0.348
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 4.186,
+    "with_waiting_s": 4.186
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 4.389,
+    "with_waiting_s": 4.389
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "c",
+  "type": "c8g.large",
+  "pair": 3,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 1.0,
+  "registered": 9.0,
+  "node_ready": 22.0,
+  "pod_ready": 37.0,
+  "pod_scheduled": 22.0,
+  "agents_ready": 31.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 4.817,
+    "with_waiting_s": 4.817
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.6,
+    "with_waiting_s": 0.6
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 6.727,
+    "with_waiting_s": 6.727
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.324,
+    "with_waiting_s": 1.324
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.83,
+    "with_waiting_s": 0.83
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.138,
+    "with_waiting_s": 0.138
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 6.912,
+    "with_waiting_s": 6.912
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 6.487,
+    "with_waiting_s": 6.487
+   }
+  }
+ },
+ {
+  "ami": "bottlerocket",
+  "zone": "c",
+  "type": "c8g.large",
+  "pair": 4,
+  "os": "Bottlerocket OS 1.72.0 (aws-k8s-1.37)",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 10.0,
+  "node_ready": 23.0,
+  "pod_ready": 34.0,
+  "pod_scheduled": 24.0,
+  "agents_ready": 32.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 4.879,
+    "with_waiting_s": 4.879
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.599,
+    "with_waiting_s": 0.599
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 3.861,
+    "with_waiting_s": 3.861
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.282,
+    "with_waiting_s": 1.282
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.766,
+    "with_waiting_s": 0.766
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.085,
+    "with_waiting_s": 0.085
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 5.221,
+    "with_waiting_s": 5.221
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 5.145,
+    "with_waiting_s": 5.145
+   }
+  }
+ },
+ {
+  "ami": "al2023",
+  "zone": "c",
+  "type": "c8g.large",
+  "pair": 4,
+  "os": "Amazon Linux 2023.12.20261219",
+  "capacity": "on-demand",
+  "launched": 2.0,
+  "registered": 17.0,
+  "node_ready": 28.0,
+  "pod_ready": 56.0,
+  "pod_scheduled": 28.0,
+  "agents_ready": 31.0,
+  "restarts": 0,
+  "pulls": {
+   "proxyv2:1.32.2": {
+    "pull_s": 6.501,
+    "with_waiting_s": 6.501
+   },
+   "zonal-spot-lab:g3": {
+    "pull_s": 0.909,
+    "with_waiting_s": 0.909
+   },
+   "amazon-k8s-cni-init:v1.23.3-eksbuild.2": {
+    "pull_s": 4.235,
+    "with_waiting_s": 4.235
+   },
+   "amazon-k8s-cni:v1.23.3-eksbuild.2": {
+    "pull_s": 1.444,
+    "with_waiting_s": 1.444
+   },
+   "aws-network-policy-agent:v1.5.0-eksbuild.2": {
+    "pull_s": 0.861,
+    "with_waiting_s": 0.861
+   },
+   "eks-pod-identity-agent:v0.2.7": {
+    "pull_s": 0.516,
+    "with_waiting_s": 0.516
+   },
+   "kube-proxy:v1.37.0-eksbuild.45": {
+    "pull_s": 4.287,
+    "with_waiting_s": 4.287
+   },
+   "aws-guardduty-agent:v1.17.4": {
+    "pull_s": 2.024,
+    "with_waiting_s": 2.024
+   }
+  }
+ }
+]
