@@ -9,6 +9,7 @@ import argparse, collections, concurrent.futures, datetime, json, os, sys, threa
 from metrics import *
 from usage import attach
 from run import AZ, E, ROOT, acls, aws, guard, items, k, log, prices, prom, raw, ready, sh
+from strike import instance_ids, strike
 NF = json.loads(E["NODE_FIS"]); FIS = json.loads(E["FIS"]); NS = "fare"; NORMAL = 200
 RUMOURS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rumours.json")))
 STORY = {  # opens: seconds after the rumoured time, None = never; feed; times the normal load
@@ -120,25 +121,26 @@ def experiment(template):
         if a["state"]["status"] in ("running", "completed") and a.get("startTime"): return i, datetime.datetime.fromisoformat(a["startTime"]).timestamp()   # the moment AWS acts, not the moment we asked
         if x["state"]["status"] in ("failed", "stopped", "cancelled"): raise SystemExit(f"experiment {x['state']}")
         time.sleep(0.5)
-def choose(per_zone, fault, spot=True):
-    """Tag the nodes the experiment will find. per_zone None = all. Takes the ones with most Pods first: the worst case."""
+def choose(per_zone, spot=True):
+    """The nodes to hit, their instance ids and how many Pods run there. per_zone None = all. Takes the ones with most Pods first: the worst case."""
     on = collections.Counter(p["spec"].get("nodeName") for p in items("pods", "-n", NS, "-l", "app=fare")); got = []
     for z in "abc":
         c = sorted((n for n in nodes() if AZ[lab(n, "topology.kubernetes.io/zone")] == z and ready(n) and not n["metadata"].get("deletionTimestamp") and (not spot or lab(n, "karpenter.sh/capacity-type") == "spot")), key=lambda n: -on[n["metadata"]["name"]])
         got += c[:per_zone]
     if not got: raise SystemExit("no node to hit")
-    sh("aws", "ec2", "create-tags", "--region", E["AWS_REGION"], "--resources", *[n["spec"]["providerID"].split("/")[-1] for n in got], "--tags", f"Key=zonal-lab-fault,Value={fault}")
-    return [n["metadata"]["name"] for n in got], sum(on[n["metadata"]["name"]] for n in got)
+    return [n["metadata"]["name"] for n in got], instance_ids(got), sum(on[n["metadata"]["name"]] for n in got)
 def mass_reclaim_ok(fault):
     """All Spot nodes at once can use up the EC2 call limits of the whole account, so somebody has to agree first."""
     return fault not in ("all", "all-before") or os.environ.get("MASS_RECLAIM") == "approved"
 def inject(name, zone, rec):
     """Runs in its own thread at the right moment."""
+    ids = []
     try:
-        if name in ("three", "three+nocap", "three+guard", "terminate"): rec["nodes"], rec["pods_on_them"] = choose(1, "terminate" if name == "terminate" else "reclaim", name != "terminate")
-        if name in ("all", "all-before"): rec["nodes"], rec["pods_on_them"] = choose(None, "reclaim")
+        if not mass_reclaim_ok(name): raise PermissionError(f"{name} needs MASS_RECLAIM=approved from the owner of the account")   # also for callers that are not the command below
+        if name in ("three", "three+nocap", "three+guard", "terminate"): rec["nodes"], ids, rec["pods_on_them"] = choose(1, name != "terminate")
+        if name in ("all", "all-before"): rec["nodes"], ids, rec["pods_on_them"] = choose(None)
         if name == "three+nocap": rec["ice"] = experiment(NF["no_capacity_anywhere"])
-        if rec.get("nodes"): rec["asked_at"] = time.time(); rec["id"], rec["at"] = experiment(NF["terminate" if name == "terminate" else "reclaim"])
+        if rec.get("nodes"): rec["asked_at"] = time.time(); rec["id"], rec["at"] = strike(NF["terminate" if name == "terminate" else "reclaim"], ids, experiment)
         if name == "three+guard": time.sleep(6); k("scale", "deploy", "guard", "-n", NS, "--replicas=0"); rec["guard_off_at"] = time.time()
         if name == "three+leader": time.sleep(6); h = json.loads(k("get", "lease", "guard", "-n", NS, "-o", "json"))["spec"]["holderIdentity"]; k("delete", "pod", h, "-n", NS, "--grace-period=0", "--force"); rec["leader_killed_at"] = time.time()
         if name == "zone": rec["id"], rec["at"] = experiment(FIS["zone_down"][zone])
@@ -147,7 +149,9 @@ def inject(name, zone, rec):
             for z in "abc":
                 p = next(p["metadata"]["name"] for p in items("pods", "-n", NS, "-l", f"app=fare,svc=book,role=main,zone-key={z}") if ready(p)); raw(f"/api/v1/namespaces/{NS}/pods/{p}:9100/proxy/crash", {"key": KEY}); rec["pods"] += 1
         log("fault", name, "on", len(rec.get("nodes", [])), "nodes")
-    except BaseException as e: rec["error"] = repr(e)[:300]; log("FAULT FAILED", rec["error"])
+    except BaseException as e:
+        rec["error"] = repr(e)[:300]; log("FAULT FAILED", rec["error"])
+        if rec.get("ice"): aws("fis", "stop-experiment", "--id", rec["ice"][0])
 
 # ---- reading the diary ----
 def tidy(diary):

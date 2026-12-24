@@ -9,6 +9,7 @@ import argparse, collections, concurrent.futures, datetime, json, os, re, sys, t
 from metrics import *
 from run import AZ, E, ROOT, aws, items, k, log, prices, ready, sh
 from fare import each, experiment
+from strike import instance_ids, strike
 from usage import attach
 NS = "search"; WRITES = 200; DOCS = 2_000_000; HERE = os.path.dirname(os.path.abspath(__file__)); OUT = f"{HERE}/../measurements/search"
 STEPS = [100, 150, 200, 300, 400, 500, 650, 800, 1000, 1250, 1600, 2000, 2500, 3000, 4000, 5000]
@@ -170,10 +171,9 @@ def run(a):
     per = fetch(time.time() - 63, time.time() - 3); calm = brief(per, 0, 9e12, "search")
     if a.test == "over" and calm["failed"]: load(0, 0); w.on = False; save(a, {"not_measured": "this load already fails with all search nodes", "before": calm, "rps": rps}); return
     N = [n for n in nodes() if ready(n)]; hit = [n for n in N if a.test != "one" or AZ[lab(n, "topology.kubernetes.io/zone")] == "abc"[(a.rep - 1) % 3]]
-    sh("aws", "ec2", "create-tags", "--region", E["AWS_REGION"], "--resources", *[n["spec"]["providerID"].split("/")[-1] for n in hit], "--tags", "Key=zonal-lab-fault,Value=reclaim")
     try:
         if a.test == "nospot": pool(["on-demand"])
-        _, t0 = experiment(E["SEARCH_FIS"]); log("notice for", len(hit), "nodes"); time.sleep(max(0, t0 + D + 5 - time.time()))
+        _, t0 = strike(E["SEARCH_FIS"], instance_ids(hit), experiment); log("notice for", len(hit), "nodes"); time.sleep(max(0, t0 + D + 5 - time.time()))
     finally: load(0, 0); strict(False); pool(["spot", "on-demand"])
     time.sleep(5); w.on = False; per = fetch(t0 - 60, t0 + D); proof = each(lambda z: call(z, "/verify", {}), "abc"); names = {n["metadata"]["name"] for n in hit}; rel = lambda t: round(t - t0, 1) if t else None
     new = [x for n, x in w.nodes.items() if x["seen"] > t0]; newp = [x for x in w.pods.values() if x["role"] == "search" and x["seen"] > t0]; oldp = [x for x in w.pods.values() if x["role"] == "search" and x.get("node") in names and x["seen"] <= t0 + 1]

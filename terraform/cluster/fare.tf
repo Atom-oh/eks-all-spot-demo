@@ -114,8 +114,8 @@ resource "aws_eks_pod_identity_association" "pod" {
   role_arn        = aws_iam_role.pod[each.key].arn
 }
 
-# ---- faults: only instances that carry all three tags. bench/fare.py writes the last tag right before the experiment,
-# so the nodes that are hit are exactly the ones it chose and recorded. How many Spot
+# ---- faults: only instances that carry all three tags. bench/strike.py never starts this template itself. It copies it
+# with a tag value of its own for every run, so the nodes that are hit are exactly the ones that were chosen and recorded. How many Spot
 # instances one experiment may interrupt is an account quota (default 5).
 locals {
   node_faults = {

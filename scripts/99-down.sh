@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 # Remove everything this sample created and prove it. Nothing without the Project tag or outside the Terraform state is touched.
-source "$(dirname "$0")/lib.sh"; lab_env
-VPC="$(terraform -chdir="$TF" output -raw vpc_id)"; NAT="$(terraform -chdir="$TF" output -raw nat_gateway_id)"
+# It can be run again: after the destroy the names come from the first run, and only the check is repeated.
+source "$(dirname "$0")/lib.sh"
+stop_cost() {   # the loop of 06-cost.sh; that it cannot be stopped is no reason to keep paying for the rest
+  local p; p="$(cat "$WORK/cost.pid" 2>/dev/null)" || return 0
+  [[ "$(ps -o args= -p "$p" 2>/dev/null)" == *06-cost.sh*loop* ]] && kill "$p"; rm -f "$WORK/cost.pid"
+}
+stop_cost || log "the cost loop is still running"
+if VPC="$(terraform -chdir="$TF" output -raw vpc_id 2>/dev/null)" && [[ "$VPC" == vpc-* ]]; then
+  lab_env; NAT="$(terraform -chdir="$TF" output -raw nat_gateway_id)"
+  declare -p NAME AWS_REGION VPC NAT >"$WORK/down.env"
+elif [[ -f "$WORK/down.env" ]]; then source "$WORK/down.env"; export AWS_REGION; log "the Terraform state is empty, only checking"
+else log "nothing is deployed from this folder"; exit 1; fi
 ec2() { aws ec2 "$@" --region "$AWS_REGION" --output text; }
 mine=(--filters "Name=tag:Project,Values=$NAME")
 if kubectl get --raw /readyz >/dev/null 2>&1; then   # Karpenter must take its nodes away while it is still alive
@@ -16,7 +26,10 @@ if kubectl get --raw /readyz >/dev/null 2>&1; then   # Karpenter must take its n
 fi
 left="$(ec2 describe-instances "${mine[@]}" "Name=tag-key,Values=karpenter.sh/nodepool" "Name=instance-state-name,Values=pending,running,stopping,shutting-down" --query 'Reservations[].Instances[].InstanceId')"
 if [[ -n "$left" ]]; then log "terminating Karpenter leftovers: $left"; ec2 terminate-instances --instance-ids $left >/dev/null; aws ec2 wait instance-terminated --region "$AWS_REGION" --instance-ids $left; fi
-"$ROOT/scripts/02-tunnel.sh" stop || true
+for t in $(aws fis list-experiment-templates --region "$AWS_REGION" --query "experimentTemplates[?tags.Project=='$NAME' && starts_with(tags.Name || '', '$NAME-run-')].id" --output text); do   # copies of a run that was killed
+  aws fis delete-experiment-template --region "$AWS_REGION" --id "$t" >/dev/null || true
+done
+[[ -f "$WORK/tunnel.pid" ]] && { p="$(cat "$WORK/tunnel.pid")"; kill "$p" 2>/dev/null || true; kill -- -"$p" 2>/dev/null || true; rm -f "$WORK/tunnel.pid"; }
 terraform -chdir="$TF" destroy -input=false -auto-approve | tee "$WORK/tf-destroy.log" | grep -E 'Destroy complete|Error' || true
 
 if [[ -n "$(terraform -chdir="$ROOT/terraform/ipv6" state list 2>/dev/null)" ]]; then
@@ -35,6 +48,7 @@ left() {
   rm -f "$e"; [[ "$v" == None ]] && v=""
   if [[ -z "$v" ]]; then echo "  ok    $1"; else echo "  LEFT  $1: $v"; touch "$WORK/left"; fi
 }
+check() {
 rm -f "$WORK/left"
 left instances ec2 describe-instances "${mine[@]}" "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down" --query 'Reservations[].Instances[].InstanceId'
 left volumes ec2 describe-volumes "${mine[@]}" --query 'Volumes[].VolumeId'
@@ -62,6 +76,13 @@ left "IAM roles" aws iam list-roles --query "Roles[?starts_with(RoleName, '$NAME
 left "IAM policies" aws iam list-policies --scope Local --query "Policies[?starts_with(PolicyName, '$NAME-')].PolicyName" --output text
 left "instance profiles" aws iam list-instance-profiles --query "InstanceProfiles[?starts_with(InstanceProfileName, '$NAME')].InstanceProfileName" --output text
 left "FIS templates" aws fis list-experiment-templates --region "$AWS_REGION" --query "experimentTemplates[?tags.Project=='$NAME'].id" --output text
+left "log groups" aws logs describe-log-groups --region "$AWS_REGION" --query "logGroups[?contains(logGroupName, '$NAME')].logGroupName" --output text
 left buckets aws s3api list-buckets --query "Buckets[?starts_with(Name, '$NAME-')].Name" --output text
 left "tagging API" aws resourcegroupstaggingapi get-resources --region "$AWS_REGION" --tag-filters "Key=Project,Values=$NAME" --query 'ResourceTagMappingList[].ResourceARN' --output text
-[[ -f "$WORK/left" ]] && { log "not clean yet"; exit 1; } || log "nothing left"
+[[ ! -f "$WORK/left" ]]
+}
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  if check; then log "nothing left"; exit 0; fi
+  log "not clean yet ($n of 10)"; [[ $n == 10 ]] || sleep 30
+done
+exit 1

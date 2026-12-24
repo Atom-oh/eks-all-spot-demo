@@ -74,7 +74,7 @@ scripts/02-tunnel.sh start     # 비공개 API endpoint로 가는 터널 (AZ a�
 scripts/03-platform.sh         # Karpenter, KEDA, kro, Istio, Argo Rollouts, Prometheus (GRAFANA=1이면 대시보드도)
 FAULTS=1 RECORDER=1 scripts/04-fare.sh   # 예매 앱, 제어기, 부하 클라이언트. 두 변수는 시험할 때만 필요하다
 scripts/07-search.sh up        # OpenSearch와 문서 200만 건. park는 노드를 0으로, wake는 다시 켠다
-scripts/06-cost.sh loop & cost_pid=$!   # 5분마다 비용 추정 기록, 합계는 scripts/06-cost.sh total. 정리하기 전에 멈춘다
+scripts/06-cost.sh loop &      # 5분마다 비용 추정 기록, 합계는 scripts/06-cost.sh total. 99-down.sh가 멈춘다
 ```
 
 `01-infra.sh`를 다시 실행하면 Karpenter 큐의 지연이 Terraform의 기본값(0초)으로 돌아가려 하고, 계획 검사가 이 변경을 막는다. 큐의 `DelaySeconds`를 0으로 바꾼 뒤 실행하고, 끝나면 `scripts/04-fare.sh`로 60초를 다시 넣는다.
@@ -97,34 +97,52 @@ mkdir -p measurements/fare measurements/search
 |---|---|---|
 | `reclaim`, `--fault three` | AZ마다 앱 Spot 노드 1대. 통지 2분 뒤 종료 | 앱 Pod가 다른 노드로 옮겨 간다 |
 | `--fault terminate` | AZ마다 앱 노드 1대를 통지 없이 종료. **온디맨드 노드도 고른다** | 처리 중이던 요청이 끊긴다 |
-| `--fault all` | 앱의 Spot 노드 전부 | **같은 계정과 리전의 다른 클러스터까지 EC2 호출이 제한될 수 있다.** 격리된 계정에서만 한다. 계정 소유자가 승인했을 때만 `MASS_RECLAIM=approved`를 지정한다. 없으면 `fare.py`와 `farebatch.py` 모두 시작하지 않는다 |
+| `--fault three+nocap` | 3대 회수와 함께 **Karpenter의 IAM 역할**에 용량 부족 오류를 5분 동안 주입 | 그동안 이 클러스터가 새 노드를 살 수 없다 |
+| `--fault all`, `all-before` | 예매 앱의 Spot 노드 전부 | **같은 계정과 리전의 다른 클러스터까지 EC2 호출이 제한될 수 있다.** 격리된 계정에서만 한다. 계정 소유자가 승인했을 때만 `MASS_RECLAIM=approved`를 지정한다. 없으면 `fare.py`와 `farebatch.py` 모두 시작하지 않는다 |
 | `search.py run --test all` | OpenSearch의 search 노드 3대 | 조회가 온디맨드로 몰린다 |
+
+회수와 종료 시험은 회차마다 새 태그 값과 FIS 템플릿의 사본을 만들어 고른 노드만 대상으로 한다(`bench/strike.py`). 시작하기 직전에 태그가 붙은 인스턴스가 고른 것과 같은지 확인하고, 다르면 시작하지 않는다. 끝나거나 실패하면 태그와 사본을 지운다. 강제로 종료된 회차의 태그가 남아 있으면 다음 시험은 멈춘다. 다른 시험이 돌고 있지 않은지 확인하고 `zonal-lab-fault` 태그를 뗀 뒤 다시 실행한다.
 
 측정은 `lab_env`가 채우는 환경 변수를 쓴다.
 
 ```bash
-source scripts/lib.sh; lab_env
+bash                                                    # lib.sh가 set -e를 켜므로 측정용 셸을 따로 연다
+source scripts/lib.sh; lab_env; set +e
 python3 bench/fare.py reclaim --label C --long          # 평소 부하에서 AZ마다 Spot 노드 1대 회수
 python3 bench/fare.py reclaim --label K --long          # 같은 시험을 제어기 없이, Karpenter 기본 동작으로
 python3 bench/fare.py sale --arm 5                      # 소문을 듣고 조회 Pod 78개를 미리 띄운 특가(--arm 2는 45개)
-python3 bench/fare.py sale --arm 2 --fault three        # 특가 중 3대 회수(열리고 약 75초 뒤 FIS 작업 시작)
+python3 bench/fare.py sale --arm 2 --fault three        # 특가 중 3대 회수(공개된 결과에서는 열리고 약 75초 뒤 FIS 작업 시작)
 python3 bench/farebatch.py kc --list                    # 정해 둔 목록에서 남은 것
 python3 bench/search.py calibrate                       # search 노드 없이 On-Demand만으로 견디는 조회량
 python3 bench/search.py run --test all                  # search 노드 전부 회수
-python3 bench/farereport.py                             # 표와 판정
-python3 bench/fareslo.py 5                              # 한 달 99.95% 예산으로 환산
-
-kill "$cost_pid"                # 비용 기록을 멈춘다
-scripts/99-down.sh             # 삭제 후 태그와 API로 남은 것이 없는지 확인
+python3 bench/farereport.py                             # 모은 결과의 표와 판정
 ```
 
 `bench/fare.py`는 실행마다 클라이언트가 기록한 모든 예매를 DynamoDB와 대조하고, 유실·중복·초과 판매가 하나라도 있으면 종료 코드 3으로 끝난다. `bench/search.py`는 성공 응답을 받은 모든 문서를 ID로 다시 읽어 대조한다.
 
+### 선택: 한 달 99.95%로 환산
+
+`bench/fareslo.py`는 필요한 회차가 없으면 계산하지 못하고 오류로 끝난다. 3대 회수, AZ 단절, 새 노드를 살 수 없음, 소문이 맞은 특가와 놓친 특가를 **모두 모은 뒤에만** 실행한다.
+
+```bash
+python3 bench/fareslo.py 5     # 78개 구성. 45개 구성은 끝의 5를 뺀다
+```
+
+## 정리
+
+**측정이나 집계가 실패했거나 중간에 멈췄어도 이 단계는 실행한다.** 새 셸에서 바로 실행해도 된다(배포할 때 `WORK`를 바꿨다면 같은 값을 지정한다).
+
+```bash
+scripts/99-down.sh             # 비용 기록을 멈추고, 모두 지우고, 태그와 API로 남은 것이 없는지 확인
+```
+
+비용 기록을 멈추지 못해도 삭제는 계속한다. `DELETING`처럼 지워지는 중인 리소스는 남은 것으로 보고 30초 간격으로 다시 확인한다. 끝까지 남은 것이 있으면 목록을 보여 주고 종료 코드 1로 끝난다. 그때는 남은 것을 확인한 뒤 같은 명령을 다시 실행한다. 비용이 계속 나가므로 `nothing left`가 나올 때까지 확인한다.
+
 ## 알아 둘 것
 
 - **접속 터널.** EKS는 비공개 API endpoint의 네트워크 인터페이스를 예고 없이 바꾸기도 한다. `02-tunnel.sh`가 끊김을 감지해 새 주소로 다시 붙는다. 접속 호스트를 메모리 512 MB(t4g.nano)로 두었을 때 패키지 정보 갱신 중 메모리가 부족해 호스트가 멎은 적이 있어 t4g.small을 쓴다.
-- **큐 지연 60초의 대가.** 제어기가 멈춰 있고 빈자리도 없으면 마지막 Pod의 SIGTERM이 통지 2분을 넘길 수 있다. 긴 요청이 많으면 줄인다. 제어기를 쓰지 않으면 `scripts/04-fare.sh 0`으로 없앤다.
-- **공유 계정의 EC2 호출 한도.** 노드 수십 대를 한꺼번에 회수하면 같은 계정의 다른 클러스터까지 호출이 제한될 수 있다. 그래서 `bench/fare.py`와 `bench/farebatch.py`는 `MASS_RECLAIM=approved`가 없으면 전부 회수를 시작하지 않는다. `farebatch.py`는 회차마다 CloudTrail을 확인해 다른 쪽이 제한됐으면 멈춘다(`bench/account.py`).
+- **큐 지연 60초의 대가.** 제어기가 멈춰 있고 빈자리도 없으면 마지막 SIGTERM이 2분을 넘길 수 있다. 한 번 잰 값은 FIS 작업 시작 약 126초 뒤로 추정했다. 긴 요청이 많으면 줄인다. 제어기를 쓰지 않으면 `scripts/04-fare.sh 0`으로 없앤다.
+- **공유 계정의 EC2 호출 한도.** 노드 수십 대를 한꺼번에 회수하면 같은 계정의 다른 클러스터까지 호출이 제한될 수 있다. 그래서 `bench/fare.py`와 `bench/farebatch.py`는 `MASS_RECLAIM=approved`가 없으면 예매 앱의 전부 회수를 시작하지 않는다. `farebatch.py`는 회차마다 CloudTrail을 확인해 다른 쪽이 제한됐으면 멈춘다(`bench/account.py`).
 - **KEDA가 신호를 읽는 주기.** `ScaledObject`의 `pollingInterval: 5`는 여기서 읽는 주기를 바꾸지 않는다. KEDA 2.21은 `minReplicaCount`가 1 이상이고 `idleReplicaCount`, `useCachedMetrics`, `scalingModifiers`를 쓰지 않으면 HPA가 물을 때만 신호를 읽는다([문서](https://keda.sh/docs/2.21/reference/scaledobject-spec/#pollinginterval)). EKS의 HPA 주기는 15초다.
 - **미리 띄울 개수.** 소문 단계별 최소 Pod 수는 `app-manifests/fare/rumour.yaml`의 `LEVEL_PODS`다. 기본값은 45개 구성이다. 78개로 쓰려면 조회의 세 번째 값을 26으로 바꾼다.
 - **OpenSearch와 Pod Identity.** OpenSearch는 플러그인이 `config/` 밖의 파일을 읽지 못하게 막는다. 그래서 S3 플러그인이 쓸 토큰을 `config/aws`에 마운트한다.
@@ -137,7 +155,7 @@ scripts/99-down.sh             # 삭제 후 태그와 API로 남은 것이 없�
 - `scripts/check_plan.py`는 VPC 생성, 기존 리소스 변경·삭제, public LB, public IP, 전 세계에 열린 inbound가 plan에 있으면 적용을 거부한다.
 - API endpoint는 비공개뿐이고 LB, Ingress, 노드 public IP가 없다. 접속 호스트의 보안 그룹에는 inbound 규칙이 없다.
 - 새 서브넷에 `kubernetes.io/role/internal-elb` 태그를 달지 않는다. 같은 VPC의 다른 클러스터가 자기 LB를 이 서브넷에 만들 수 있다.
-- FIS 대상은 새 서브넷의 ARN과 이 클러스터의 앱·search 노드뿐이다. `Project` 태그와 시험 도구가 주입 직전에 붙인 태그로 고른다. 통지가 있는 회수는 Spot만, 통지 없는 종료(`terminate`)는 온디맨드도 대상이다. `scripts/fis_dryrun.py`로 실행 없이 대상만 확인한다. 시험 중 다른 서브넷의 network ACL이 바뀌면 stop condition 알람을 울려 멈춘다.
+- FIS 대상은 새 서브넷의 ARN, 이 클러스터의 앱·search 노드, **Karpenter의 IAM 역할**이다. 용량 부족 시험은 이 역할이 EC2에 새 인스턴스를 요청할 때 오류를 돌려준다. 노드는 `Project` 태그와 시험 도구가 주입 직전에 붙인 태그로 고른다. 통지가 있는 회수는 Spot만, 통지 없는 종료(`terminate`)는 온디맨드도 대상이다. `scripts/fis_dryrun.py`는 회차와 상관없이 대상이 정해진 템플릿(AZ 단절, 용량 부족, 이전 구성의 회수)을 실행 없이 확인한다. 이전 구성을 배포하지 않았다면 `spot_reclaim` 세 줄은 대상이 없어 `failed`로 나오고 종료 코드도 1이다. 예매와 search 노드의 회수는 회차가 노드를 고르기 전에는 대상이 없으므로 이 도구로 확인할 수 없고, `bench/strike.py`가 시작 직전에 확인한다. 시험 중 다른 서브넷의 network ACL이 바뀌면 stop condition 알람을 울려 멈춘다.
 - 네트워크 정책으로 `collector`만 인터넷에 나갈 수 있다. User-Agent에는 운영자 정보가 없고, 게시물 본문이나 작성자는 저장하지 않는다.
 
 ## AWS 서비스의 SLA

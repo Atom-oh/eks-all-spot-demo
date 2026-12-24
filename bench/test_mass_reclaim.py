@@ -1,5 +1,5 @@
 """Reclaiming everything needs the consent of the account owner, also when fare.py is started by hand."""
-import os, subprocess, sys, tempfile, unittest
+import os, pathlib, subprocess, sys, tempfile, unittest
 from unittest import mock
 from test_fare_diary import LAB
 import fare
@@ -20,7 +20,7 @@ class Consent(unittest.TestCase):
             for a in (["sale", "--arm", "2", "--fault", "all"], ["reclaim", "--fault", "all"]):
                 r = subprocess.run([sys.executable, fare.__file__, *a], env=env, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 1); self.assertIn("MASS_RECLAIM=approved", r.stderr)
-            calls = open(f"{d}/calls").read().splitlines() if os.path.exists(f"{d}/calls") else []
+            log = pathlib.Path(d, "calls"); calls = log.read_text().splitlines() if log.exists() else []
             self.assertEqual([c for c in calls if not c.startswith("kubectl get ")], [])
 
 if __name__ == "__main__": unittest.main()
