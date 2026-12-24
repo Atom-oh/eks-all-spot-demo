@@ -8,7 +8,7 @@
 |---|---|
 | 필요한 것 | 이미 있는 VPC, Terraform, kubectl, Helm, Go, Docker, AWS CLI와 Session Manager plugin, Python 3. 자세한 조건은 [준비](#준비) |
 | 배포 순서 | `01-infra` → `00-image` → `02-tunnel` → `03-platform` → `04-fare` → `07-search`. 명령은 [실행](#실행) |
-| 예상 비용 | 예매 앱만 평시 부하로 켜 두면 서울 리전에서 시간당 약 $1.7(2026-12-23 추정). OpenSearch를 켜면 시간당 약 $0.8(그중 S3 요청 $0.27)이 더해지고, 특가와 장애 시험은 따로 더해진다. 시험하는 동안 `scripts/06-cost.sh`로 확인한다 |
+| 예상 비용 | 예매 앱만 평시 부하로 켜 두면 서울 리전에서 시간당 약 $1.7(2026-12-23 추정). OpenSearch를 켜면 시간당 약 $0.8(그중 S3 요청 $0.27. 쉬는 시간을 섞은 평균이라 색인을 계속 넣으면 늘어난다)이 더해지고, 특가와 장애 시험은 따로 더해진다. 시험하는 동안 `scripts/06-cost.sh`로 확인한다 |
 | 지우기 | `scripts/99-down.sh`. 지운 뒤 태그와 API로 남은 것이 없는지 확인한다 |
 | 결과 | [measurements/README.md](measurements/README.md). 판정 기준은 재기 전에 정한 [CRITERIA.md](CRITERIA.md) |
 
