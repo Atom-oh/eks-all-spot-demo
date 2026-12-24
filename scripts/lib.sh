@@ -11,6 +11,11 @@ TF="$ROOT/terraform/cluster"
 # Every tag that a manifest pulls, once each. All of them are the same image; a tag only becomes the VERSION of the server.
 image_tags() { printf '%s\n' v1 v2 v3-bad v4-slow v5 tools "$APP_TAG" "$LOAD_TAG" "$TOOLS_TAG" "$SEARCH_LOAD_TAG" | sort -u; }
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+deploy_id() { printf '%s\n%s' "$(realpath "$TF")" "$1" | sha256sum | cut -c1-16; }   # deploy_id LINEAGE: this folder and this state; WORK can be shared
+pid_file() {   # pid_file cost|tunnel: of this deployment only
+  local l; l="$(terraform -chdir="$TF" state pull | python3 -c 'import json, sys; print(json.load(sys.stdin)["lineage"])')" || return 1
+  echo "$WORK/$1-$(deploy_id "$l").pid"
+}
 lab_env() {   # everything the manifests need, read once from the Terraform state
   local o; o="$(terraform -chdir="$TF" output -json)"
   eval "$(python3 - "$o" "$TF/terraform.tfvars" <<'P'

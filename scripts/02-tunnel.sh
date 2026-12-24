@@ -19,7 +19,8 @@ if [[ "${1:-}" == supervise ]]; then
     echo "$(date -u +%T) lost"; kill -- -$s 2>/dev/null || true; sleep 1
   done
 fi
-if [[ -f "$WORK/tunnel.pid" ]]; then p="$(cat "$WORK/tunnel.pid")"; kill "$p" 2>/dev/null || true; kill -- -"$p" 2>/dev/null || true; rm -f "$WORK/tunnel.pid"; sleep 2; fi
+f="$(pid_file tunnel)"
+if [[ -f "$f" ]]; then p="$(cat "$f")"; kill "$p" 2>/dev/null || true; kill -- -"$p" 2>/dev/null || true; rm -f "$f"; sleep 2; fi
 [[ "${1:-start}" == stop ]] && exit 0
 host="${ENDPOINT#https://}"
 cat >"$KUBECONFIG" <<Y
@@ -32,6 +33,6 @@ users: [{name: me, user: {exec: {apiVersion: client.authentication.k8s.io/v1beta
 Y
 chmod 600 "$KUBECONFIG"
 setsid "$0" supervise "${2:-none}" >"$WORK/tunnel.log" 2>&1 </dev/null &
-echo $! >"$WORK/tunnel.pid"
+echo $! >"$f"
 for _ in $(seq 60); do kubectl --request-timeout=4s get --raw /readyz >/dev/null 2>&1 && { log "API reachable"; exit 0; }; sleep 1; done
 log "no answer, see $WORK/tunnel.log"; exit 1

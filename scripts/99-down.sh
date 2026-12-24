@@ -14,33 +14,40 @@ stop_pid() {   # stop_pid FILE WORDS [group]: only a process whose command line 
   fi
   rm -f "$1"
 }
-stop_pid "$WORK/cost.pid" "06-cost.sh loop"   # that it cannot be stopped is no reason to keep paying for the rest
-
 # ---- what is there? A state that cannot be read is not an empty one. ----
 IPV6="$ROOT/terraform/ipv6"
 s6="$(state "$IPV6")" && f6="$(python3 "$ROOT/scripts/managed.py" <<<"$s6")" || { fail "the state in terraform/ipv6 cannot be read, nothing was deleted"; finish; }
 s="$(state "$TF")" && f="$(python3 "$ROOT/scripts/managed.py" <<<"$s")" || { fail "the state in terraform/cluster cannot be read, nothing was deleted"; finish; }
-eval "$f6"; M6=$MANAGED; eval "$f"; M=$MANAGED; unset s s6
-ACCOUNT=""
+eval "$f6"; M6=$MANAGED VPCS6="$T_VPCS" ACCOUNT6="${T_ACCOUNT:-$T_VPC_ACCOUNT}" REGION6="${T_REGION:-$T_VPC_REGION}"; eval "$f"; M=$MANAGED; unset s s6 f f6
+
+# ---- whose is it? WORK can be shared, so what is kept there carries the folder and the lineage of the state in its name. ----
+[[ -n "$T_LINEAGE" ]] || { fail "cannot be confirmed: terraform/cluster has no state, so nothing says what was deployed from this folder"; finish; }
+ID="$(deploy_id "$T_LINEAGE")"
 if [[ $M == 0 ]]; then
-  [[ -f "$WORK/down.env" ]] || { fail "the state is empty and $WORK/down.env does not say what was deployed: check the folder and WORK"; finish; }
-  source "$WORK/down.env"
+  records=("$WORK/down-$ID"-*.env)
+  [[ ${#records[@]} == 1 && -f "${records[0]}" ]] || { fail "cannot be confirmed: the state is empty and $WORK/down-$ID-*.env is not exactly one record of what was deployed from this folder (another folder, another WORK, or two names)"; finish; }
+  source "${records[0]}"
 else
   ACCOUNT="$T_ACCOUNT" NAME="$T_NAME" AWS_REGION="$T_REGION" VPC="$T_VPC" NAT="$T_NAT"
-  # an apply or destroy that stopped half way can lack some of it; an earlier run of the same deployment may know
-  if [[ -f "$WORK/down.env" && ( -z "$VPC" || -z "$NAT" ) ]]; then
-    old="$(source "$WORK/down.env"; [[ "$ACCOUNT/$AWS_REGION/$NAME" == "$T_ACCOUNT/$T_REGION/$T_NAME" ]] && echo "$VPC $NAT" || true)"
-    [[ -n "$VPC" ]] || VPC="${old% *}"; [[ -n "$NAT" ]] || NAT="${old#* }"
-  fi
   [[ -n "$ACCOUNT" && -n "$NAME" && -n "$AWS_REGION" ]] || { fail "the state has resources but not their account, name and Region, nothing was deleted"; finish; }
-  declare -p ACCOUNT NAME AWS_REGION VPC NAT >"$WORK/down.env"
 fi
 export AWS_REGION
 me="$(aws sts get-caller-identity --query Account --output text)" || { fail "the current AWS account cannot be read, nothing was deleted"; finish; }
 [[ "$me" == "$ACCOUNT" ]] || { fail "the current AWS account is not the one of this deployment, nothing was deleted"; finish; }
+if [[ $M != 0 ]]; then
+  record="$WORK/down-$ID-$ACCOUNT-$AWS_REGION-$NAME.env"
+  # an apply or destroy that stopped half way can lack some of it; an earlier run of the same deployment may know
+  if [[ -f "$record" ]]; then old="$(source "$record"; echo "$VPC $NAT")"; [[ -n "$VPC" ]] || VPC="${old% *}"; [[ -n "$NAT" ]] || NAT="${old#* }"; fi
+  declare -p ACCOUNT NAME AWS_REGION VPC NAT >"$record"
+fi
+stop_pid "$WORK/cost-$ID.pid" "06-cost.sh loop"   # that it cannot be stopped is no reason to keep paying for the rest
 ec2() { aws ec2 "$@" --region "$AWS_REGION" --output text; }
 mine=(--filters "Name=tag:Project,Values=$NAME")
 
+own_cluster() {   # name and tags can be those of another deployment; the endpoint cannot
+  local now; [[ -n "$T_ENDPOINT" ]] || return 1
+  now="$(aws eks describe-cluster --name "$NAME" --region "$AWS_REGION" --query cluster.endpoint --output text)" && [[ "$now" == "$T_ENDPOINT" ]]
+}
 same_cluster() {   # through the tunnel the address is 127.0.0.1, so the name and the CA that TLS checks have to be the ones of our cluster
   [[ -n "$T_ENDPOINT" && -n "$T_CA" && -f "$KC" ]] || return 1
   kc config view --raw --minify -o json | python3 -c '
@@ -56,6 +63,9 @@ terminate_leftovers() {   # nodes of Karpenter: our Project tag, our cluster and
   ec2 terminate-instances --instance-ids $left >/dev/null && aws ec2 wait instance-terminated --region "$AWS_REGION" --instance-ids $left || fail "instances of Karpenter could not be terminated"
 }
 remove_cluster() {
+  if ! own_cluster; then log "SKIPPED: the cluster in the state is not confirmed to be the one that runs as $NAME, so only what is in the state is removed"
+    stop_pid "$WORK/tunnel-$ID.pid" "02-tunnel.sh supervise" group; destroy "$TF" cluster; return 0
+  fi
   if ! same_cluster; then log "SKIPPED: $KC does not point to the cluster of this deployment, so nothing is deleted through Kubernetes"
   elif ! kc --request-timeout=15s get --raw /readyz >/dev/null 2>&1; then log "SKIPPED: the Kubernetes API does not answer (scripts/02-tunnel.sh start)"
   else   # Karpenter must take its nodes away while it is still alive. What stays behind here is found below and by the check
@@ -70,11 +80,11 @@ remove_cluster() {
     kc delete ec2nodeclass --all --ignore-not-found --timeout=120s || true
   fi
   terminate_leftovers
-  # copies of a run that was killed. The IAM roles are named after NAME, so one account cannot hold two deployments with the same one
+  # copies of a run that was killed
   local t; for t in $(aws fis list-experiment-templates --region "$AWS_REGION" --query "experimentTemplates[?tags.Project=='$NAME' && starts_with(tags.Name || '', '$NAME-run-')].id" --output text); do
     [[ "$t" != EXT* ]] || aws fis delete-experiment-template --region "$AWS_REGION" --id "$t" >/dev/null || fail "FIS template $t could not be deleted"
   done
-  stop_pid "$WORK/tunnel.pid" "02-tunnel.sh supervise" group
+  stop_pid "$WORK/tunnel-$ID.pid" "02-tunnel.sh supervise" group
   destroy "$TF" cluster
 }
 destroy() {   # the state decides whether it worked, not the text on the screen
@@ -88,7 +98,9 @@ if [[ $M == 0 && $M6 == 0 ]]; then log "the Terraform state is empty: only check
 else
   [[ $M == 0 ]] || remove_cluster
   if [[ $M6 != 0 ]]; then
-    if ! others="$(ec2 describe-subnets --filters "Name=vpc-id,Values=$VPC" --query 'Subnets[?Ipv6CidrBlockAssociationSet[?Ipv6CidrBlockState.State==`associated`]].SubnetId')"; then fail "the IPv6 range was kept: its subnets could not be listed"
+    # its own state says where it is, and that has to be where the cluster was; one VPC, not none or several
+    if [[ -z "$VPC" || "$ACCOUNT6 $REGION6 $VPCS6" != "$ACCOUNT $AWS_REGION $VPC" ]]; then fail "the IPv6 range was kept: its account, Region and VPC are unknown or not those of the cluster"
+    elif ! others="$(ec2 describe-subnets --filters "Name=vpc-id,Values=$VPCS6" --query 'Subnets[?Ipv6CidrBlockAssociationSet[?Ipv6CidrBlockState.State==`associated`]].SubnetId')"; then fail "the IPv6 range was kept: its subnets could not be listed"
     elif [[ -n "$others" && "$others" != None ]]; then fail "the IPv6 range was kept: other subnets use it: $others"
     else destroy "$IPV6" ipv6; fi
   fi
@@ -126,7 +138,7 @@ fi
 left "security groups" ec2 describe-security-groups "${mine[@]}" --query 'SecurityGroups[].GroupId'
 left "security group rules" ec2 describe-security-group-rules "${mine[@]}" --query 'SecurityGroupRules[].SecurityGroupRuleId'
 left "Spot requests" ec2 describe-spot-instance-requests "${mine[@]}" "Name=state,Values=open,active" --query 'SpotInstanceRequests[].SpotInstanceRequestId'
-left fleets ec2 describe-fleets --filters "Name=fleet-state,Values=submitted,active,modifying,deleted_running,deleted_terminating" --query "Fleets[?Tags[?Key=='Project' && Value=='$NAME']].FleetId"   # not the instant ones: those only start instances once
+left fleets ec2 describe-fleets --query "Fleets[?Tags[?Key=='Project' && Value=='$NAME'] && !contains(['deleted', 'failed'], FleetState)].FleetId"   # not the instant ones: those only start instances once
 left endpoints ec2 describe-vpc-endpoints "${mine[@]}" --query 'VpcEndpoints[].State'
 left "launch templates" ec2 describe-launch-templates "${mine[@]}" --query 'LaunchTemplates[].LaunchTemplateId'
 [[ -z "$VPC" ]] || left "FIS network ACLs" ec2 describe-network-acls --filters "Name=vpc-id,Values=$VPC" Name=tag:managedByFIS,Values=true --query 'NetworkAcls[].NetworkAclId'

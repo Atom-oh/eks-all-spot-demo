@@ -55,6 +55,7 @@ def strike(template, ids, start):
         exp, at = start(mine)
         try: got = resolved(exp)
         except Exception as e: got = repr(e)[:100]
+        except BaseException: quietly("fis", "stop-experiment", "--id", exp); raise   # Ctrl-C: nobody looks at the targets any more
         if got != set(ids):   # a notice that is out cannot be taken back, but the run does not count
             quietly("fis", "stop-experiment", "--id", exp); log("chosen:", ids, "FIS took:", got)
             raise Refused(f"FIS took {len(got) if isinstance(got, set) else 'unknown'} instances, and they are not the {len(ids)} chosen ones")

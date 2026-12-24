@@ -67,6 +67,9 @@ class Strike(unittest.TestCase):
         self.c.i["i-3"]["karpenter.sh/nodepool"] = "search"   # FIS also looks at the pool, so it finds only two
         with self.assertRaisesRegex(strike.Refused, "FIS took 2 instances"): strike.strike("base", self.three, self.c.start)
         self.assertEqual(self.c.stopped, ["exp"]); self.clean()
+    def test_ctrl_c_while_the_targets_are_looked_up_stops_the_experiment(self):
+        with mock.patch.object(strike, "resolved", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt): strike.strike("base", self.three, self.c.start)
+        self.assertEqual(self.c.stopped, ["exp"]); self.clean()
     def test_a_clean_up_that_fails_is_said_again_at_the_end(self):
         def sh(*a):
             if "delete-tags" in a: raise RuntimeError("throttled")
