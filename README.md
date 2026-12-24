@@ -8,7 +8,7 @@
 |---|---|
 | 필요한 것 | 이미 있는 VPC, Terraform, kubectl, Helm, Go, Docker, AWS CLI와 Session Manager plugin, Python 3. 자세한 조건은 [준비](#준비) |
 | 배포 순서 | `01-infra` → `00-image` → `02-tunnel` → `03-platform` → `04-fare` → `07-search`. 명령은 [실행](#실행) |
-| 예상 비용 | 예매 앱만 평시 부하로 켜 두면 서울 리전에서 시간당 약 $1.7(2026-12-23 추정). 특가와 장애 시험, OpenSearch는 여기에 더해진다. 시험하는 동안 `scripts/06-cost.sh`로 확인한다 |
+| 예상 비용 | 예매 앱만 평시 부하로 켜 두면 서울 리전에서 시간당 약 $1.7(2026-12-23 추정). OpenSearch를 켜면 시간당 약 $0.8(그중 S3 요청 $0.27)이 더해지고, 특가와 장애 시험은 따로 더해진다. 시험하는 동안 `scripts/06-cost.sh`로 확인한다 |
 | 지우기 | `scripts/99-down.sh`. 지운 뒤 태그와 API로 남은 것이 없는지 확인한다 |
 | 결과 | [measurements/README.md](measurements/README.md). 판정 기준은 재기 전에 정한 [CRITERIA.md](CRITERIA.md) |
 
@@ -18,8 +18,9 @@
 |---|---|
 | On-Demand와 Spot으로 나눈 이전 구성(A·B안)의 AZ 장애, Spot 회수, 급증 | 끝남. B안은 기준을 채우지 못해 쓰지 않는다 |
 | 노드 이미지 비교(AL2023, Bottlerocket) | 끝남. Bottlerocket을 쓴다 |
-| 전부 Spot인 예매 앱의 특가, 회수, 예매 대사 | **진행 중, 판정 전.** 모두 끝나고 판정한 뒤 숫자를 올린다 |
-| OpenSearch search 노드의 회수 | EKS에서는 아직 재지 않았다 |
+| 전부 Spot인 예매 앱의 특가, 회수, 예매 대사 | 끝남. 한 달 99.95%는 나쁜 배포를 재지 않아 판정 불가 |
+| OpenSearch search 노드의 회수 | 끝남. 색인 유실 0건이지만 조건 셋 중 하나(전부 회수 뒤 조회 p99 1초 이하)에 **미달** |
+| OpenSearch의 증설, primary가 있는 노드의 장애 | 시험하지 않았다. search 노드는 AZ마다 1대로 고정이고 ScaledObject가 없다. 특가 부하는 예매 앱에만 걸었다 |
 | 외부 신호로 미리 늘리기(5절) | 횟수를 채우지 못해 판정 불가 |
 | canary, 앱 하나로 묶은 배포, IPv6, AZ별 NAT 비용 실측 | 재지 않았다 |
 
@@ -40,7 +41,7 @@
 | 구성 요소 | 노드 | 사라지면 |
 |---|---|---|
 | 조회·예매 Pod(`app-manifests/fare/services.yaml`) | NodePool `app`: Spot 우선, 없으면 On-Demand | 새 Pod가 이어받는다. 예매 기록은 DynamoDB에 있다 |
-| OpenSearch search replica(`app-manifests/search/zone.yaml`) | NodePool `search`: Spot 우선, 없으면 On-Demand | S3에서 다시 받는다. 그동안 On-Demand의 primary와 write replica가 조회를 받는다 |
+| OpenSearch search replica(`app-manifests/search/zone.yaml`) | NodePool `search`: Spot 우선, 없으면 On-Demand | S3에서 다시 받는다. 조회는 평소에도 On-Demand의 primary, write replica와 나눠 받고, 사라진 동안은 그 둘이 모두 받는다 |
 | OpenSearch cluster manager, primary, write replica | NodePool `search-data`: On-Demand, EBS | 이 샘플은 시험하지 않는다 |
 | 회수 제어기, Karpenter, KEDA, Istio, CoreDNS, 대기열 | 관리형 노드 그룹 `system`: On-Demand, AZ마다 1대 | 다른 AZ의 복제본이 맡는다 |
 
@@ -74,17 +75,21 @@ scripts/07-search.sh up        # OpenSearch와 문서 200만 건. park는 노드
 scripts/06-cost.sh loop &      # 5분마다 비용 추정 기록, 합계는 scripts/06-cost.sh total
 ```
 
+`01-infra.sh`를 다시 실행하면 Karpenter 큐의 지연이 Terraform의 기본값(0초)으로 돌아가려 하고, 계획 검사가 이 변경을 막는다. 큐의 `DelaySeconds`를 0으로 바꾼 뒤 실행하고, 끝나면 `scripts/04-fare.sh`로 60초를 다시 넣는다.
+
 측정은 `lab_env`가 채우는 환경 변수를 쓴다.
 
 ```bash
 source scripts/lib.sh; lab_env
 python3 bench/fare.py reclaim --label C --long          # 평소 부하에서 AZ마다 Spot 노드 1대 회수
 python3 bench/fare.py reclaim --label K --long          # 같은 시험을 제어기 없이, Karpenter 기본 동작으로
+python3 bench/fare.py sale --arm 5                      # 소문을 듣고 조회 Pod 78개를 미리 띄운 특가(--arm 2는 45개)
 python3 bench/fare.py sale --arm 2 --fault three        # 특가가 열리고 1분 뒤 3대 회수
 python3 bench/farebatch.py kc --list                    # 정해 둔 목록에서 남은 것
 python3 bench/search.py calibrate                       # search 노드 없이 On-Demand만으로 견디는 조회량
 python3 bench/search.py run --test all                  # search 노드 전부 회수
 python3 bench/farereport.py                             # 표와 판정
+python3 bench/fareslo.py 5                              # 한 달 99.95% 예산으로 환산
 
 scripts/99-down.sh             # 삭제 후 태그와 API로 남은 것이 없는지 확인
 ```
@@ -95,7 +100,12 @@ scripts/99-down.sh             # 삭제 후 태그와 API로 남은 것이 없�
 
 - **접속 터널.** EKS는 비공개 API endpoint의 네트워크 인터페이스를 예고 없이 바꾸기도 한다. `02-tunnel.sh`가 끊김을 감지해 새 주소로 다시 붙는다. 접속 호스트를 메모리 512 MB(t4g.nano)로 두었을 때 패키지 정보 갱신 중 메모리가 부족해 호스트가 멎은 적이 있어 t4g.small을 쓴다.
 - **큐 지연 60초의 대가.** 제어기가 죽어 있고 빈자리도 없으면 마지막 Pod의 SIGTERM이 통지 2분을 넘길 수 있다. 긴 요청이 많으면 줄인다. 제어기를 쓰지 않으면 `scripts/04-fare.sh 0`으로 없앤다.
+- **공유 계정의 EC2 호출 한도.** 노드 수십 대를 한꺼번에 회수하면 같은 계정의 다른 클러스터까지 호출이 제한될 수 있다. 그래서 `bench/farebatch.py`는 `MASS_RECLAIM=approved`가 없으면 전부 회수를 하지 않고, 회차마다 CloudTrail을 확인해 다른 쪽이 제한됐으면 멈춘다(`bench/account.py`).
+- **KEDA가 신호를 읽는 주기.** `ScaledObject`의 `pollingInterval: 5`는 여기서 읽는 주기를 바꾸지 않는다. KEDA 2.21은 `minReplicaCount`가 1 이상이고 `idleReplicaCount`, `useCachedMetrics`, `scalingModifiers`를 쓰지 않으면 HPA가 물을 때만 신호를 읽는다([문서](https://keda.sh/docs/2.21/reference/scaledobject-spec/#pollinginterval)). EKS의 HPA 주기는 15초다.
+- **미리 띄울 개수.** 소문 단계별 최소 Pod 수는 `app-manifests/fare/rumour.yaml`의 `LEVEL_PODS`다. 기본값은 45개 구성이다. 78개로 쓰려면 조회의 세 번째 값을 26으로 바꾼다.
+- **OpenSearch와 Pod Identity.** OpenSearch는 플러그인이 `config/` 밖의 파일을 읽지 못하게 막는다. 그래서 S3 플러그인이 쓸 토큰을 `config/aws`에 마운트한다.
 - **OpenSearch의 용량 규칙.** search 노드를 모두 잃어도 On-Demand가 받을 수 있는 만큼만 조회를 받아야 한다. 그 한계는 `bench/search.py calibrate`로 잰다.
+- **`search_replica.strict: false`는 예비용 설정이 아니다.** search replica가 없을 때만이 아니라 평소에도 조회가 primary와 write replica로 나뉜다. 조회를 온디맨드에서 떼어 놓으려면 `true`여야 하지만, 그러면 search replica가 없을 때 조회가 실패한다.
 - **OpenSearch 접속은 On-Demand 노드의 Service로.** search 노드의 Service로 보내면 모두 회수됐을 때 받을 곳이 없다.
 
 ## 공유 VPC에서 지키는 것

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tables and decisions of CRITERIA.md section 10 from measurements/fare. Only runs that are not void count.
-usage: farereport.py [arms|faults|kc|delay|stories|ledger|breakeven ...]   (default: all)"""
+usage: farereport.py [arms|strong|faults|kc|delay|stories|ledger|breakeven ...]   (default: all)"""
 import collections, glob, json, os, statistics as st, sys
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "measurements", "fare")
 
@@ -20,6 +20,14 @@ def arms(R):
     rumour = better(F[2], F[1], 30, 0.5); room = better(F[3], F[2], 30, 0.1)
     return S, F, {"rumour": rumour, "waiting_room": room, "arm": None if rumour is None or room is None else 3 if room and rumour else 2 if rumour else 1}
 
+def ready_at(r, svc, t):
+    """Ready Pods of a service in all zones, t seconds after the named time."""
+    return sum(([n for x, n in v if x - 480 <= t] or [0])[-1] for s, v in r["ready"].items() if s.rsplit("-", 1)[0] == svc)
+def strong(R):
+    """Arm 5 (strong = 26 query Pods per zone) against arm 2 (15), with the rule that chose arm 2."""
+    S = {a: [r for r in R if r["scenario"] == "sale" and r["arm"] == a and r["story"] == "a" and not r["fault"] and "trial" not in r["file"]] for a in (2, 5)}
+    F = {a: by_rep(v, fail) for a, v in S.items()}
+    return S, F, better(F[5], F[2], 30, 0.5)
 def kc(R):
     """C against Karpenter's own behaviour, with and without free space."""
     P = {(l, room): [r for r in R if r["scenario"] == "reclaim" and r["label"] == l and not r["fault"] and r["room"] == room and r["temp_prefers"] == "on-demand" and r["file"].count("-q-") == 0] for l in "KC" for room in (False, True)}
@@ -63,8 +71,12 @@ def main(what):
         table("Spot nodes taken away at normal load", ["run", "failed %", "query %", "book %", "long cut / sent", "first SIGTERM s", "last SIGTERM s", "temporary Pods", "on", "ready after s"],
               [[r["file"], fail(r), r["query"]["fail_pct"], r["book"]["fail_pct"], r["long"] and f"{r['long']['cut']} / {r['long']['sent']}", *([m["first_sigterm_s"], m["last_sigterm_s"], m["temp_pods"], m["temp_on"], m["temp_ready_s"][-1] if m["temp_ready_s"] else None] if (m := r.get("move")) else [None] * 5)] for r in R if r["scenario"] == "reclaim"])
         print("\nagainst Karpenter alone:", kc(R)[1], "| queue delay:", delay(R)[1])
+    if all_ or "strong" in what:
+        S, F, d = strong(R)
+        table("How much the strong level brings", ["file", "failed %", "query Pods 5 min before", "at the opening", "extra USD"], [[r["file"], fail(r), ready_at(r, "query", -300), ready_at(r, "query", 0), r["extra_usd"]] for a in S for r in S[a]] + [[r["file"], fail(r), ready_at(r, "query", -300), ready_at(r, "query", 0), r["extra_usd"]] for r in R if r["scenario"] == "sale" and r["arm"] == 5 and r["story"] == "d"])
+        print("\nmedian", {a: med(v) if v else None for a, v in F.items()}, "26 better than 15:", d)
     if all_ or "breakeven" in what:
-        S, F, d = arms(R); hoax = [r for r in R if r["scenario"] == "sale" and r["story"] == "d"]; a = d["arm"]
+        S, F, d = arms(R); hoax = [r for r in R if r["scenario"] == "sale" and r["story"] == "d" and r["arm"] == d["arm"]]; a = d["arm"]
         if a and a > 1 and hoax:
             saved, t, f = med([missed(r) for r in S[1]]) - med([missed(r) for r in S[a]]), med([r["extra_usd"] for r in S[a]]) - med([r["extra_usd"] for r in S[1]]), med([r["extra_usd"] for r in hoax])
             table(f"Break-even: {saved:.0f} failures less, {t:.3f} USD more if true, {f:.3f} USD if not", ["USD per failed request", "smallest probability"], [[f"{v:g}", breakeven(saved, t, f, v)] for v in (1e-6, 1e-5, 1e-4, 1e-3, 1e-2, .1)])

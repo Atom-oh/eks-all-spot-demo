@@ -1,0 +1,60 @@
+{
+ "test": "over",
+ "rps": 960,
+ "strict": false,
+ "what": "shard queries answered by each kind of copy before the notice, all nine copies STARTED (_stats/search query_total)",
+ "intervals": [
+  {
+   "from_s": -84,
+   "to_s": -71,
+   "primary": 11139,
+   "write_replica": 11244,
+   "search_replica": 16511
+  },
+  {
+   "from_s": -71,
+   "to_s": -57,
+   "primary": 11201,
+   "write_replica": 11311,
+   "search_replica": 16659
+  },
+  {
+   "from_s": -57,
+   "to_s": -43,
+   "primary": 11041,
+   "write_replica": 11602,
+   "search_replica": 16873
+  },
+  {
+   "from_s": -43,
+   "to_s": -30,
+   "primary": 11273,
+   "write_replica": 11576,
+   "search_replica": 16919
+  },
+  {
+   "from_s": -30,
+   "to_s": -17,
+   "primary": 11140,
+   "write_replica": 11246,
+   "search_replica": 16656
+  },
+  {
+   "from_s": -17,
+   "to_s": -3,
+   "primary": 11077,
+   "write_replica": 11318,
+   "search_replica": 16564
+  }
+ ],
+ "total": {
+  "primary": 66871,
+  "write_replica": 68297,
+  "search_replica": 100182
+ },
+ "share_pct": {
+  "primary": 28.4,
+  "write_replica": 29.0,
+  "search_replica": 42.6
+ }
+}

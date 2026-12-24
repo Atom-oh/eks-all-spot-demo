@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Measurements of plan C (CRITERIA.md section 10).
-  fare.py sale    --arm 1|2|3|4 [--story a..g] [--fault NAME] --rep N     the sale, or the rumour of one
+  fare.py sale    --arm 1|2|3|4|5 [--story a..g] [--fault NAME] --rep N     the sale, or the rumour of one
   fare.py reclaim --label C|K [--room] [--long] [--fault NAME] --rep N    normal load, Spot nodes taken away
-Arms: 1 reactive only, 2 rumour levels, 3 rumour levels and waiting room, 4 the opening time is known (reference).
+Arms: 1 reactive only, 2 rumour levels, 3 rumour levels and waiting room, 4 the opening time is known (reference),
+5 like 2, but "strong" already brings the Pods that the whole peak needs.
 Results: measurements/fare/*.json, zone keys only, no account, network or instance ids. Needs scripts/lib.sh (lab_env)."""
 import argparse, collections, concurrent.futures, datetime, json, os, sys, threading, time
 from metrics import *
@@ -12,6 +13,8 @@ NF = json.loads(E["NODE_FIS"]); FIS = json.loads(E["FIS"]); NS = "fare"; NORMAL 
 RUMOURS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rumours.json")))
 STORY = {  # opens: seconds after the rumoured time, None = never; feed; times the normal load
     "a": (0, "true", 10), "b": (-240, "true", 10), "c": (480, "true", 10), "d": (None, "true", 10), "e": (0, "none", 10), "f": (0, "true", 20), "g": (None, "inflated", 10)}
+LEVEL_PODS = {"query": [0, 8, 15, 27], "book": [0, 2, 3, 4]}   # fewest Pods per zone: none, weak, strong, confirmed
+LEVEL_PODS_5 = LEVEL_PODS | {"query": [0, 8, 26, 27]}
 FAULTS = {  # seconds after the opening (sale) or after t0 (reclaim)
     "spotshort": None, "all-before": -300, "three": 60, "all": 60, "terminate": 60, "three+nocap": 60, "zone": 5, "three+guard": 60, "": None}
 
@@ -42,6 +45,11 @@ def patch(kind, name, spec, ns=NS): k("patch", kind, name, *(["-n", ns] if ns el
 def services(**spec):
     for s in ("query", "book"):
         for z in "abc": patch("zonalservice", f"{s}-{z}", {"spec": {q: (v[s] if isinstance(v, dict) and s in v else v) for q, v in spec.items()}})
+def level_pods(want):
+    """What the rumour levels ask for. Only a change restarts the rumour Pod, and every sale sets it, so no run inherits it from the one before."""
+    now = next(e["value"] for e in json.loads(k("get", "deploy", "rumour", "-n", NS, "-o", "json"))["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == "LEVEL_PODS")
+    if json.loads(now) == want: return
+    k("set", "env", "deploy/rumour", "-n", NS, "LEVEL_PODS=" + json.dumps(want)); sh("kubectl", "rollout", "status", "deploy/rumour", "-n", NS, "--timeout=180s", t=200); PODS.pop(("rumour", None), None); log("level pods", want)
 def queue_delay(n=None):
     u = aws("sqs", "get-queue-url", "--queue-name", E["QUEUE"])["QueueUrl"]
     if n is not None: sh("aws", "sqs", "set-queue-attributes", "--region", E["AWS_REGION"], "--queue-url", u, "--attributes", f"DelaySeconds={n}")
@@ -149,24 +157,26 @@ def story_of(diary, t0, t1, notice=None, hit=()):
     """Ready Pods per service and zone over time, node minutes and cost, and what happened to the Pods on the nodes that were hit."""
     where, alive, pods, series, od, big = {}, {}, {}, collections.defaultdict(list), [], []
     up = collections.Counter(); spotted = {}; terms, temps = [], {}
+    machines, lost = [], set()   # a new node can get the name (private IP) of one that is gone
     for e in tidy(diary):
         n = e["n"]
         if e["k"] == "node" and e.get("r") == "app":
-            if e["w"] == "new": alive[n] = dict(e, end=None)
+            if e["w"] == "new": alive[n] = dict(e, end=None); machines.append(alive[n])
             if e["w"] == "ready" and n in alive: alive[n].setdefault("up", e["t"])
             if e["w"] == "gone" and n in alive: alive[n]["end"] = e["t"]
+            if e["w"] == "gone" and notice and e["t"] >= notice: lost.add(n)
         if e["k"] == "pod":
             p = pods.setdefault(n, {"new": e["t"], "s": f"{e.get('s')}-{e.get('z')}", "r": e.get("r"), "up": False})
-            if e["w"] == "bound": p["node"] = e["o"]
+            if e["w"] == "bound": p["node"] = e["o"]; p["hit"] = e["o"] in hit and e["o"] not in lost
             was = p["up"]
             if e["w"] == "ready": p["up"] = True; p.setdefault("ready", e["t"])
             if e["w"] in ("unready", "term", "gone"): p["up"] = False
             if e["w"] == "term" or (e["w"] == "gone" and "term" not in p):
                 p["term"] = e["t"]
-                if p.get("node") in hit and e["t"] >= notice - 1: terms.append(e["t"])
+                if p.get("hit") and e["t"] >= notice - 1: terms.append(e["t"])
             if p["up"] != was: up[p["s"]] += 1 if p["up"] else -1; series[p["s"]].append([round(e["t"] - t0, 1), up[p["s"]]])
-    P = prices({x["i"] for x in alive.values()}); usd = collections.Counter()
-    for x in alive.values():
+    P = prices({x["i"] for x in machines}); usd = collections.Counter()
+    for x in machines:
         h = max(0, min(x["end"] or t1, t1) - max(x["t"], t0)) / 3600; z = AZ[x["z"]]
         usd["usd"] += h * (P[x["i"]]["on-demand"] if x["c"] == "on-demand" else P[x["i"]]["spot"].get(z, 0)); usd[x["c"] + "_node_min"] += h * 60
     low = {}
@@ -174,8 +184,8 @@ def story_of(diary, t0, t1, notice=None, hit=()):
         before = [n for t, n in v if t <= 0]; last = [b[0] - a[0] for a, b in zip(v, v[1:])] + [9]
         low[s] = min([n for (t, n), d in zip(v, last) if 0 < t <= t1 - t0 and d >= 1] + before[-1:])   # deletion times are whole seconds, so shorter values may only be a swapped order
     out = {"cost": {q: round(v, 4) for q, v in usd.items()}, "min_ready": low, "ready": {s: [x for x in v if x[0] > -900] for s, v in series.items()},
-           "nodes": sorted(([round(x["t"] - t0), round(x["up"] - x["t"]) if "up" in x else None, round(x["end"] - t0) if x["end"] else None, x["c"], x["i"], AZ[x["z"]]] for x in alive.values()), key=lambda v: v[0])}
-    odn = [x for x in alive.values() if x["c"] == "on-demand"]; out["on_demand_nodes"] = len([x for x in odn if (x["end"] or t1) > t0]); out["on_demand_gone_s"] = None if any(x["end"] is None for x in odn) else round(max([x["end"] - t0 for x in odn] or [0]))
+           "nodes": sorted(([round(x["t"] - t0), round(x["up"] - x["t"]) if "up" in x else None, round(x["end"] - t0) if x["end"] else None, x["c"], x["i"], AZ[x["z"]]] for x in machines), key=lambda v: v[0])}
+    odn = [x for x in machines if x["c"] == "on-demand"]; out["on_demand_nodes"] = len([x for x in odn if (x["end"] or t1) > t0]); out["on_demand_gone_s"] = None if any(x["end"] is None for x in odn) else round(max([x["end"] - t0 for x in odn] or [0]))
     if notice:
         T = [p for p in pods.values() if p["r"] == "temp" and p["new"] >= notice - 1]
         out["move"] = {"last_sigterm_s": round(max(terms) - notice + 10, 1) if terms else None, "first_sigterm_s": round(min(terms) - notice + 10, 1) if terms else None, "pods_hit": len(terms), "temp_pods": len(T),
@@ -207,6 +217,9 @@ def check(epoch, zones):
     if not r["ok"]: r["examples"] = {z: v["examples"] for z, v in out.items()}
     return r
 
+def keep(diary):
+    """The raw diary has node names, so it stays in the work folder, outside the repository."""
+    d = f"{E['WORK']}/diaries"; os.makedirs(d, exist_ok=True); json.dump(diary, open(f"{d}/{int(time.time())}.json", "w")); return diary
 def save(name, out):
     d = f"{ROOT}/measurements/fare"; os.makedirs(d, exist_ok=True); json.dump(out, open(f"{d}/{name}.json", "w"), separators=(",", ":"))
     brief = {q: out.get(q) for q in ("extra_usd", "on_demand_gone_s", "move", "waiting_room", "load_ok") if out.get(q) is not None}
@@ -214,9 +227,9 @@ def save(name, out):
     if not out["ledger"]["ok"]: sys.exit(3)
 
 def sale(a):
-    opens, feed, times = STORY[a.story]; heed = a.arm in (2, 3); gated = a.arm == 3; long_way = heed or a.story == "g"
+    opens, feed, times = STORY[a.story]; heed = a.arm in (2, 3, 5); gated = a.arm == 3; long_way = heed or a.story == "g"
     services(signals={"rumour": int(heed), "gate": int(gated)}, cron={"start": "0 0 29 2 *", "end": "1 0 29 2 *", "replicas": "1"}); queue_delay(a.delay); k("scale", "deploy", "guard", "-n", NS, "--replicas=2"); k("scale", "deploy", "room", "-n", NS, "--replicas=0")
-    call("rumour", "/reset", {"key": KEY}); epoch = f"{int(time.time())}"
+    level_pods(LEVEL_PODS_5 if a.arm == 5 else LEVEL_PODS); call("rumour", "/reset", {"key": KEY}); epoch = f"{int(time.time())}"
     for z in "abc": call("load", "/epoch", {"id": epoch, "sale": a.flights // 3, "regular": 20, "seats": 400}, z); plan(z, [{"at": time.time(), "rps": NORMAL}], gated=gated)
     clock, stop, levels = {"T": None}, threading.Event(), []; threading.Thread(target=tell, args=(feed, clock, stop, levels), daemon=True).start()
     log("sale", vars(a), "settling"); settle({"size": {"query": 3, "book": 2}, "guard": 2, "room": False, "quiet": True}); call("recorder", "/diary/new", {"key": KEY})
@@ -256,10 +269,10 @@ def sale(a):
         n = nodes(); r = {x["metadata"]["name"]: x["spec"]["replicas"] for x in items("deploy", "-n", NS, "-l", "app=fare")}
         if len(n) <= 6 and all(lab(x, "karpenter.sh/capacity-type") == "spot" for x in n) and all(r[f"query-{z}"] == 3 for z in "abc"): break
         time.sleep(10)
-    t1 = time.time(); stop.set(); diary = call("recorder", "/diary"); led = check(epoch, "abc")
+    t1 = time.time(); stop.set(); diary = keep(call("recorder", "/diary")); led = check(epoch, "abc")
     s = story_of(diary, begin, t1, f.get("at"), set(f.get("nodes", []))); r60 = normal_rate(diary, begin)
     planned = sum(rate(plans[z], t + 0.5) for z in surv for t in range(int(O), int(O) + D)); sent = sum(x["sent"] for z in surv for q in ("query", "book") for x in per[z]["seconds"][q] if O <= x["t"] < O + D)
-    out = {"scenario": "sale", "arm": a.arm, "story": a.story, "fault": a.fault, "rep": a.rep, "note": a.note, "utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(O)), "queue_delay_s": a.delay, "lead_s": a.lead if a.arm == 4 else None, "peak_rps": 3 * top if real else None,
+    out = {"scenario": "sale", "arm": a.arm, "level_pods": (LEVEL_PODS_5 if a.arm == 5 else LEVEL_PODS) if heed else None, "story": a.story, "fault": a.fault, "rep": a.rep, "note": a.note, "utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(O)), "queue_delay_s": a.delay, "lead_s": a.lead if a.arm == 4 else None, "peak_rps": 3 * top if real else None,
            "times_from": "opening (named time if it never opens); cost, nodes and ready from 8 min before the named time", "opens_after_named_s": opens, "query": numbers(per, surv, O, D, "query"), "book": numbers(per, surv, O, D, "book"), "waiting_room": waits, "levels": [[round(t - T), l] for t, l in levels],
            "injection": {q: (round(v - O, 1) if q == "at" or q.endswith("_at") else len(v) if q == "nodes" else v) for q, v in f.items() if q not in ("id", "ice")}, "sent_of_plan_pct": round(100 * sent / planned, 2), "load_ok": sent >= 0.99 * planned, "back_to_normal_s": round(t1 - O), "extra_usd": round(s["cost"]["usd"] - r60 * (t1 - begin) / 3600, 4), "normal_usd_per_h": round(r60, 4), "ledger": led, **s}
     if a.fault == "zone": out["dark_zone_client"] = {q: numbers(per, a.zone, O, 65, q)["fail_pct"] for q in ("query", "book")}
@@ -304,7 +317,7 @@ def reclaim(a):
             except RuntimeError: time.sleep(5)
         f["foreign_acls_unchanged"] = acls() == before
         for z in "abc": plan(z, [{"at": time.time(), "rps": NORMAL}])
-    per = {z: result(z, t0 - 60, t0 + D + 1) for z in "abc"}; diary = call("recorder", "/diary"); led = check(epoch, "abc"); s = story_of(diary, t0, t0 + D, f.get("at"), set(f.get("nodes", [])))
+    per = {z: result(z, t0 - 60, t0 + D + 1) for z in "abc"}; diary = keep(call("recorder", "/diary")); led = check(epoch, "abc"); s = story_of(diary, t0, t0 + D, f.get("at"), set(f.get("nodes", [])))
     # long requests that were under way or began within the two minutes of the notice
     l = [x for z in surv for x in per[z]["seconds"].get("long", []) if t0 - 50 <= x["t"] < t0 + 125]
     sent = sum(x["sent"] for z in surv for q in ("query", "book") for x in per[z]["seconds"][q] if t0 <= x["t"] < t0 + D)

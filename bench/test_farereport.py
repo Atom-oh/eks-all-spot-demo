@@ -8,6 +8,12 @@ class T(unittest.TestCase):
     def test_arm(self):
         R = lambda *v: [S(f, a, r) for a, f in enumerate(v, 1) for r in (1, 2, 3)]
         self.assertEqual(arms(R(100, 40, 10, 0))[2]["arm"], 3); self.assertEqual(arms(R(100, 40, 39, 0))[2]["arm"], 2); self.assertEqual(arms(R(100, 99, 10, 0))[2]["arm"], 1); self.assertIsNone(arms(R(100, 40, 10, 0)[:5])[2]["arm"])
+    def test_strong(self):
+        R = lambda two, five: [S(two, 2, r) for r in (1, 2, 3)] + [S(five, 5, r) for r in (1, 2, 3)]
+        self.assertTrue(strong(R(8, 1))[2]); self.assertFalse(strong(R(8, 4))[2]); self.assertIsNone(strong(R(8, 1)[:5])[2]); self.assertEqual(arms(R(8, 1))[2]["arm"], None)
+    def test_ready_at(self):
+        r = {"ready": {"query-a": [[100, 5], [470, 15], [490, 27]], "query-b": [[90, 15]], "book-a": [[0, 3]]}}
+        self.assertEqual((ready_at(r, "query", 0), ready_at(r, "query", 20), ready_at(r, "query", -470)), (30, 42, 0))
     def test_kc(self):
         R = lambda f, cut, term: [C(l, x, r, 0 if l == "K" else f, 50 if l == "K" else cut, 90 if l == "K" else term) for l in "KC" for x in (False, True) for r in (1, 2, 3)]
         self.assertEqual(kc(R(0, 10, 90))[1], "better"); self.assertEqual(kc(R(500, 10, 90))[1], "worse"); self.assertEqual(kc(R(0, 50, 50))[1], "only more time to spare"); self.assertEqual(kc(R(0, 50, 85))[1], "no difference"); self.assertIsNone(kc(R(0, 10, 90)[:5])[1])

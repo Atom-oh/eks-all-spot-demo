@@ -23,6 +23,9 @@ spec:
             - {name: ROLES, value: "cluster_manager,data,ingest"}
             - {name: BUCKET, value: "${BUCKET}"}
             - {name: AWS_REGION, value: "${AWS_REGION}"}
+            # OpenSearch lets a plugin read files only below config/, so the token for Pod Identity is mounted there
+            - {name: AWS_CONTAINER_CREDENTIALS_FULL_URI, value: "http://169.254.170.23/v1/credentials"}
+            - {name: AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE, value: /usr/share/opensearch/config/aws/token}
             - {name: DISABLE_INSTALL_DEMO_CONFIG, value: "true"}
             - {name: DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI, value: "true"}
             - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms6g -Xmx6g"}
@@ -34,12 +37,14 @@ spec:
             - {name: data, mountPath: /usr/share/opensearch/data}
             - {name: config, mountPath: /usr/share/opensearch/config/opensearch.yml, subPath: opensearch.yml}
             - {name: tls, mountPath: /usr/share/opensearch/config/tls}
+            - {name: aws, mountPath: /usr/share/opensearch/config/aws, readOnly: true}
             - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/internal_users.yml, subPath: internal_users.yml}
             - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/roles.yml, subPath: roles.yml}
             - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/roles_mapping.yml, subPath: roles_mapping.yml}
       volumes:
         - {name: config, configMap: {name: opensearch}}
         - {name: tls, secret: {secretName: opensearch-tls, defaultMode: 0440}}
+        - {name: aws, projected: {sources: [{serviceAccountToken: {audience: pods.eks.amazonaws.com, expirationSeconds: 86400, path: token}}]}}
         - {name: users, secret: {secretName: opensearch-users, defaultMode: 0440}}
   volumeClaimTemplates:
     - metadata: {name: data}
@@ -71,6 +76,9 @@ spec:
             - {name: ROLES, value: "search"}
             - {name: BUCKET, value: "${BUCKET}"}
             - {name: AWS_REGION, value: "${AWS_REGION}"}
+            # OpenSearch lets a plugin read files only below config/, so the token for Pod Identity is mounted there
+            - {name: AWS_CONTAINER_CREDENTIALS_FULL_URI, value: "http://169.254.170.23/v1/credentials"}
+            - {name: AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE, value: /usr/share/opensearch/config/aws/token}
             - {name: DISABLE_INSTALL_DEMO_CONFIG, value: "true"}
             - {name: DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI, value: "true"}
             - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms6g -Xmx6g"}
@@ -82,6 +90,7 @@ spec:
             - {name: data, mountPath: /usr/share/opensearch/data}
             - {name: config, mountPath: /usr/share/opensearch/config/opensearch.yml, subPath: opensearch.yml}
             - {name: tls, mountPath: /usr/share/opensearch/config/tls}
+            - {name: aws, mountPath: /usr/share/opensearch/config/aws, readOnly: true}
             - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/internal_users.yml, subPath: internal_users.yml}
             - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/roles.yml, subPath: roles.yml}
             - {name: users, mountPath: /usr/share/opensearch/config/opensearch-security/roles_mapping.yml, subPath: roles_mapping.yml}
@@ -89,6 +98,7 @@ spec:
         - {name: data, emptyDir: {sizeLimit: 25Gi}}
         - {name: config, configMap: {name: opensearch}}
         - {name: tls, secret: {secretName: opensearch-tls, defaultMode: 0440}}
+        - {name: aws, projected: {sources: [{serviceAccountToken: {audience: pods.eks.amazonaws.com, expirationSeconds: 86400, path: token}}]}}
         - {name: users, secret: {secretName: opensearch-users, defaultMode: 0440}}
 ---
 # The traveller of this zone, on a system node.

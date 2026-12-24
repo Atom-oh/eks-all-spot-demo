@@ -20,6 +20,8 @@ LISTS = {
     "crash": [rec("C", i, *D, "--fault", "crash") for i in (1, 2, 3)],
     "sale-faults": [sale(ARM, i, "--fault", f) for i in (1, 2, 3) for f in ("three", "all", "spotshort")],
     "missed": [sale(ARM, i, "--story", "e") for i in (1, 2, 3)],
+    # "strong" brings 26 query Pods per zone instead of 15, chosen after the results of arm 2 were known
+    "strong": [sale(5, i) for i in (1, 2, 3)] + [sale(5, 1, "--story", "d")],
     "single": [sale(ARM, 1, "--fault", f, *(["--zone", "a"] if f == "zone" else [])) for f in ("terminate", "three+nocap", "three+guard", "zone")],
 }
 def name(a):   # the same rule as in fare.py
@@ -28,6 +30,11 @@ def name(a):   # the same rule as in fare.py
     if a[0] == "sale": return f"sale-arm{g('--arm')}-{g('--story', 'a')}{dash(g('--fault'))}{dash(g('--tag'))}-{g('--rep')}.json"
     return f"{g('--label')}-{g('--fault') or 'three'}{'-room' * ('--room' in a)}{'-long' * ('--long' in a)}{'-anywhere' * ('--anywhere' in a)}{'-delay' + g('--delay') if g('--delay', '60') != '60' and g('--label') != 'K' else ''}{dash(g('--tag'))}-{g('--rep')}.json"
 def void(n): return not os.path.exists(f"{OUT}/{n}") or "void" in (d := json.load(open(f"{OUT}/{n}"))) or not d["load_ok"]
+def unchecked():
+    """A finished run that the account check (account.py) has not looked at yet."""
+    from account import seen
+    t = float(open(seen()).read()) if os.path.exists(seen()) else 0
+    return any(os.path.getmtime(f"{OUT}/{f}") > t for f in os.listdir(OUT))
 def spent():
     for wait in (5, 15, 30, 60, 0):   # a throttled API call must not end the campaign, not knowing the cost must
         r = subprocess.run([f"{H}/../scripts/06-cost.sh", "total"], capture_output=True, text=True)
@@ -43,6 +50,10 @@ if __name__ == "__main__":
     if sys.argv[1] == "choose": choose(sys.argv[2]); sys.exit()
     todo = LISTS[sys.argv[1]]
     if "--list" in sys.argv: print("\n".join(f"{'' if void(name(a)) else 'done '}{name(a)}" for a in todo)); sys.exit()
+    from account import gate
+    if any(a[a.index("--fault") + 1] in ("all", "all-before") for a in todo if "--fault" in a and void(name(a))) and os.environ.get("MASS_RECLAIM") != "approved":
+        sys.exit("this list replaces dozens of nodes at once, which can use up the EC2 call limit of the whole account: set MASS_RECLAIM=approved only when the owner of the account agrees")
+    if unchecked(): gate(time.time() - 3600)
     for a in todo:
         n = name(a)
         for attempt in (1, 2):
@@ -51,9 +62,10 @@ if __name__ == "__main__":
             print("COST", usd, "NEXT", n, flush=True)
             if usd > float(os.environ.get("STOP_USD", 150)): sys.exit(f"COST LIMIT at {usd}")
             if "zone" in a: subprocess.run([f"{H}/../scripts/02-tunnel.sh", "start", "a"], check=True)
-            r = subprocess.run([sys.executable, f"{H}/fare.py", *a]).returncode
+            began = time.time(); r = subprocess.run([sys.executable, f"{H}/fare.py", *a]).returncode
             if r == 3: sys.exit(f"LEDGER VIOLATED in {n}, everything stops")
             if r or void(n): print("VOID", n, "attempt", attempt, flush=True); time.sleep(20)
+            gate(began)
         else:
             if void(n): sys.exit(f"giving up at {n}")
     print("BATCH DONE", sys.argv[1])

@@ -5,7 +5,7 @@
   search.py run --test one|all|nospot|strict|over --rep N        search nodes reclaimed under load
   search.py batch                                                all runs that are missing
 Results: measurements/search/*.json, zone keys only. Needs scripts/lib.sh (lab_env)."""
-import argparse, collections, concurrent.futures, json, os, re, sys, threading, time
+import argparse, collections, concurrent.futures, datetime, json, os, re, sys, threading, time
 from metrics import *
 from run import AZ, E, ROOT, aws, items, k, log, prices, ready, sh
 from fare import each, experiment
@@ -73,6 +73,35 @@ def settle(limit=1500):
         time.sleep(4)
     raise SystemExit("did not settle: " + "; ".join(why))
 
+def whole(N): return sorted(AZ[lab(n, "topology.kubernetes.io/zone")] for n in N if ready(n) and not n["spec"].get("unschedulable") and not n["metadata"].get("deletionTimestamp")) == ["a", "b", "c"]
+def taken(events, hit, a, b):
+    """Notices AWS gave us on its own between a and b: seconds after a, for claims of search nodes that this run did not hit."""
+    t = {e["involvedObject"]["name"]: datetime.datetime.fromisoformat((e.get("eventTime") or e.get("firstTimestamp") or e["metadata"]["creationTimestamp"]).replace("Z", "+00:00")).timestamp() for e in events if e.get("reason") == "SpotInterrupted" and e["involvedObject"]["kind"] == "NodeClaim"}
+    return sorted(round(x - a, 1) for n, x in t.items() if n.startswith("search-") and n not in hit and a <= x < b)
+
+def changes(seen, i, t0):
+    """[seconds after t0, value] each time column i changes."""
+    out = []
+    for x in seen:
+        if not out or out[-1][1] != x[i]: out.append([round(x[0] - t0, 1), x[i]])
+    return out
+def same(rows):
+    """Whether every shard has one primary, one write replica and one search replica, all started and with as many documents."""
+    by = collections.defaultdict(list)
+    for x in rows: by[x["shard"]].append(x)
+    return bool(by) and all(sorted(x["prirep"] for x in v) == ["p", "r", "s"] and all(x["state"] == "STARTED" and x["docs"] is not None for x in v) and len({x["docs"] for x in v}) == 1 for v in by.values())
+def copies(limit=120):
+    """After the load: refresh, wait for the copies to catch up, then documents and node of all nine, and what tells whether a primary or write replica ever moved."""
+    t = time.time(); ask("/offers/_refresh", "POST")
+    while True:
+        rows = ask("/_cat/shards/offers?format=json&h=shard,prirep,state,docs,node"); ok = same(rows)
+        if ok or time.time() - t > limit: break
+        time.sleep(3)
+    where = lambda n: "-".join((n or "none").split("-")[:2])
+    terms = ask("/_cluster/state/metadata/offers?filter_path=metadata.indices.offers.primary_terms")["metadata"]["indices"]["offers"]["primary_terms"]
+    rec = [x for x in ask("/_cat/recovery/offers?format=json&h=shard,start_time,target_node") if x["target_node"].startswith("data-")]
+    return {"same_docs": ok, "after_s": round(time.time() - t, 1), "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "copies": sorted([x["shard"], x["prirep"], x["state"], x["docs"], where(x["node"])] for x in rows), "primary_terms": terms, "data_copies_recovered_at": sorted([x["shard"], where(x["target_node"]), x["start_time"]] for x in rec)}
+
 class Watch(threading.Thread):
     """Every two seconds: nodes and Pods. In between: shard copies, members and CPU time as OpenSearch reports them."""
     def __init__(s): super().__init__(daemon=True); s.on, s.nodes, s.pods, s.shards, s.members, s.cpu = True, {}, {}, [], [], collections.defaultdict(list)
@@ -131,7 +160,13 @@ def calibrate():
 
 def run(a):
     L = json.load(open(f"{OUT}/load.json")); rps = L["over_rps" if a.test == "over" else "main_rps"]; D = 480; log("run", vars(a), rps, "rps"); pool(["spot", "on-demand"]); strict(False); settle()
-    each(lambda z: call(z, "/run", {"id": f"{int(time.time())}"}), "abc"); load(rps); strict(a.test == "strict"); w = Watch(); w.start(); time.sleep(80); void = None
+    early = 0
+    while True:   # AWS takes Spot nodes too. Before the notice of a run that only means: start again, with nothing seen yet.
+        each(lambda z: call(z, "/run", {"id": f"{int(time.time())}"}), "abc"); load(rps); strict(a.test == "strict"); w = Watch(); w.start(); time.sleep(80)
+        if whole(nodes()): break
+        load(0, 0); strict(False); w.on = False; early += 1; log("a search node went away before the notice", early)
+        if early == 5: raise SystemExit("five starts without three search nodes")
+        settle()
     per = fetch(time.time() - 63, time.time() - 3); calm = brief(per, 0, 9e12, "search")
     if a.test == "over" and calm["failed"]: load(0, 0); w.on = False; save(a, {"not_measured": "this load already fails with all search nodes", "before": calm, "rps": rps}); return
     N = [n for n in nodes() if ready(n)]; hit = [n for n in N if a.test != "one" or AZ[lab(n, "topology.kubernetes.io/zone")] == "abc"[(a.rep - 1) % 3]]
@@ -155,6 +190,9 @@ def run(a):
            "search_copies": [[rel(t), s] for t, s, _ in w.shards], "copies_lost_s": rel(loss[0]) if loss else None, "copies_back_s": rel(after[0]) if after else None, "back_within_notice": bool(after and after[0] - t0 <= 120),
            "data_cores": {"before": w.cores(t0 - 60, t0, "data-"), "without_search_nodes": w.cores(loss[0], after[0], "data-") if loss and after else None}, "search_cores_before": w.cores(t0 - 60, t0, "search-"),
            "data_restarts": sum(x.get("restarts", 0) for x in w.pods.values() if x["role"] == "data"), "data_left_cluster": sorted(gone)}
+    out["early_starts"] = early; out["real_interruptions_s"] = taken(items("events", "-n", "default"), {o["name"] for n in hit for o in n["metadata"].get("ownerReferences", [])}, t0, t0 + D)
+    out["primary_and_write_copies"] = changes(w.shards, 2, t0); out["after"] = copies()
+    if not out["after"]["same_docs"]: log("COPIES DIFFER", out["after"])
     sent = out["search"]["sent"]; out["load_ok"] = sent >= .99 * rps * D and out["write"]["sent"] >= .99 * WRITES * D
     attach(out, NS, t0 - 60, t0 + D); save(a, out)
     if not out["load_ok"]: raise SystemExit("VOID: the load was not sent")
@@ -164,6 +202,7 @@ def save(a, out):
     if out.get("lost"): log("WRITES LOST"); sys.exit(3)
 
 def batch():
+    from account import gate
     from farebatch import spent
     todo = [(t, i) for i in (1, 2, 3) for t in ("one", "all", "nospot")] + [("strict", 1), ("over", 1)]
     for t, i in todo:
@@ -171,10 +210,12 @@ def batch():
             if os.path.exists(path(t, i)) and json.load(open(path(t, i))).get("load_ok", True): break
             usd = spent(); log("COST", usd, "NEXT", t, i)
             if usd > float(E.get("STOP_USD", 150)): sys.exit(f"COST LIMIT at {usd}")
+            began = time.time()
             try: run(argparse.Namespace(test=t, rep=i))
             except (SystemExit, RuntimeError, StopIteration) as e:
                 if getattr(e, "code", 0) == 3: raise
-                log("VOID", t, i, attempt, str(e)[:200])
+                log("VOID", t, i, attempt, str(e)[:200]); load(0, 0); strict(False); pool(["spot", "on-demand"])
+            gate(began)
         else:
             if not os.path.exists(path(t, i)): sys.exit(f"giving up at {t} {i}")
     log("SEARCH DONE")
