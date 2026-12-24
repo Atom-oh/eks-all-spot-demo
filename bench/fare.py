@@ -129,6 +129,9 @@ def choose(per_zone, fault, spot=True):
     if not got: raise SystemExit("no node to hit")
     sh("aws", "ec2", "create-tags", "--region", E["AWS_REGION"], "--resources", *[n["spec"]["providerID"].split("/")[-1] for n in got], "--tags", f"Key=zonal-lab-fault,Value={fault}")
     return [n["metadata"]["name"] for n in got], sum(on[n["metadata"]["name"]] for n in got)
+def mass_reclaim_ok(fault):
+    """All Spot nodes at once can use up the EC2 call limits of the whole account, so somebody has to agree first."""
+    return fault not in ("all", "all-before") or os.environ.get("MASS_RECLAIM") == "approved"
 def inject(name, zone, rec):
     """Runs in its own thread at the right moment."""
     try:
@@ -336,4 +339,6 @@ if __name__ == "__main__":
         q = s.add_parser(n); q.set_defaults(fn=fn); q.add_argument("--rep", type=int, default=1); q.add_argument("--fault", default=""); q.add_argument("--zone", default="a"); q.add_argument("--delay", type=int, default=60, help="seconds that Karpenter's queue is late"); q.add_argument("--note", default=""); q.add_argument("--tag", default="")
         if n == "sale": q.add_argument("--arm", type=int, required=True); q.add_argument("--story", default="a", choices=list(STORY)); q.add_argument("--lead", type=int, default=420); q.add_argument("--flights", type=int, default=100); q.add_argument("--tail", type=int, default=1200)
         else: q.add_argument("--label", default="C"); q.add_argument("--room", action="store_true"); q.add_argument("--long", action="store_true"); q.add_argument("--anywhere", action="store_true", help="temporary Pods have no preference for On-Demand")
-    a = p.parse_args(); f = a.fn; del a.fn; f(a)
+    a = p.parse_args(); f = a.fn; del a.fn
+    if not mass_reclaim_ok(a.fault): sys.exit("this replaces every Spot node of the application at once, which can use up the EC2 call limits of the whole account: set MASS_RECLAIM=approved only when the owner of the account agrees")
+    f(a)

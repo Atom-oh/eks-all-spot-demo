@@ -8,6 +8,8 @@ API_PORT="${API_PORT:-16443}"
 # FAULTS=1 opens the crash switch of the booking service, for the tests only
 export APP_TAG="${APP_TAG:-g3}" LOAD_TAG="${LOAD_TAG:-g4}" TOOLS_TAG="${TOOLS_TAG:-g3}" SEARCH_LOAD_TAG="${SEARCH_LOAD_TAG:-g5}" FAULTS="${FAULTS:-}"
 TF="$ROOT/terraform/cluster"
+# Every tag that a manifest pulls, once each. All of them are the same image; a tag only becomes the VERSION of the server.
+image_tags() { printf '%s\n' v1 v2 v3-bad v4-slow v5 tools "$APP_TAG" "$LOAD_TAG" "$TOOLS_TAG" "$SEARCH_LOAD_TAG" | sort -u; }
 log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 lab_env() {   # everything the manifests need, read once from the Terraform state
   local o; o="$(terraform -chdir="$TF" output -json)"

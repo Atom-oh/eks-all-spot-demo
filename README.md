@@ -6,11 +6,11 @@
 
 | 알고 싶은 것 | 답 |
 |---|---|
-| 필요한 것 | 이미 있는 VPC, Terraform, kubectl, Helm, Go, Docker, AWS CLI와 Session Manager plugin, Python 3. 자세한 조건은 [준비](#준비) |
+| 필요한 것 | 이미 있는 VPC, Terraform, kubectl, Helm, Go 1.26, ARM64 이미지를 실행할 수 있는 Docker, AWS CLI와 Session Manager plugin, Python 3, `envsubst`, OpenSSL. 자세한 조건은 [준비](#준비) |
 | 배포 순서 | `01-infra` → `00-image` → `02-tunnel` → `03-platform` → `04-fare` → `07-search`. 명령은 [실행](#실행) |
 | 예상 비용 | 예매 앱만 평시 부하로 켜 두면 서울 리전에서 시간당 약 $1.7(2026-12-23 추정). OpenSearch를 켜면 시간당 약 $0.8(그중 S3 요청 $0.27. 쉬는 시간을 섞은 평균이라 색인을 계속 넣으면 늘어난다)이 더해지고, 특가와 장애 시험은 따로 더해진다. 시험하는 동안 `scripts/06-cost.sh`로 확인한다 |
 | 지우기 | `scripts/99-down.sh`. 지운 뒤 태그와 API로 남은 것이 없는지 확인한다 |
-| 결과 | [measurements/README.md](measurements/README.md). 판정 기준은 재기 전에 정한 [CRITERIA.md](CRITERIA.md) |
+| 결과 | [measurements/README.md](measurements/README.md). 핵심 합격 기준과 이를 바꾼 시점은 [CRITERIA.md](CRITERIA.md) |
 
 ## 어디까지 확인했나
 
@@ -43,7 +43,7 @@
 | 조회·예매 Pod(`app-manifests/fare/services.yaml`) | NodePool `app`: Spot 우선, 없으면 On-Demand | 새 Pod가 이어받는다. 예매 기록은 DynamoDB에 있다 |
 | OpenSearch search replica(`app-manifests/search/zone.yaml`) | NodePool `search`: Spot 우선, 없으면 On-Demand | S3에서 다시 받는다. 조회는 평소에도 On-Demand의 primary, write replica와 나눠 받고, 사라진 동안은 그 둘이 모두 받는다 |
 | OpenSearch cluster manager, primary, write replica | NodePool `search-data`: On-Demand, EBS | 이 샘플은 시험하지 않는다 |
-| 회수 제어기, Karpenter, KEDA, Istio, CoreDNS, 대기열 | 관리형 노드 그룹 `system`: On-Demand, AZ마다 1대 | 다른 AZ의 복제본이 맡는다 |
+| 회수 제어기, Karpenter, KEDA, Istio, CoreDNS, 대기열 | 관리형 노드 그룹 `system`: On-Demand, AZ마다 1대 | 다른 AZ의 복제본이 맡는다. Karpenter, KEDA operator와 metrics server, 회수 제어기는 2개씩, istiod와 CoreDNS는 AZ마다 1개씩 3개다 |
 
 필드마다 쓰는 주체를 하나로 정했다. 둘이 같은 필드를 쓰면 서로 되돌린다.
 
@@ -58,7 +58,9 @@
 
 - 이미 있는 VPC. 새 VPC는 만들지 않는다. internet gateway가 있어야 하고, 비어 있는 /22 세 개와 /28 하나가 필요하다.
 - **Kubernetes 1.34 이상.** Service의 `trafficDistribution: PreferSameZone`이 필요하다. 이 값은 1.33에서 alpha(기본 꺼짐), 1.34에서 beta(기본 켜짐), 1.35에서 정식이 됐다([feature gate 정의](https://github.com/kubernetes/website/blob/release-1.35/content/en/docs/reference/command-line-tools-reference/feature-gates/PreferSameTrafficDistribution.md)). 1.33 이하라면 `PreferClose`로 바꾼다. 필드 자체는 1.30 alpha, 1.31 beta, 1.33 정식이다. 시험은 1.37에서 했다.
-- AWS 자격 증명, Terraform 1.11 이상, kubectl, Helm, Go, Docker, AWS CLI와 Session Manager plugin, Python 3.
+- AWS 자격 증명, Terraform 1.11 이상, kubectl, Helm, Go 1.26, Docker, AWS CLI와 Session Manager plugin, Python 3, `envsubst`(gettext), OpenSSL.
+- 이미지는 ARM64다. x86 컴퓨터에서는 Docker가 ARM64 컨테이너를 실행할 수 있어야 한다(QEMU binfmt 등).
+- 이미지에 넣을 CA 인증서 묶음. 기본 경로는 `/etc/ssl/certs/ca-bundle.crt`이고, 다르면 `CA_BUNDLE`로 지정한다(Debian, Ubuntu는 `/etc/ssl/certs/ca-certificates.crt`).
 - `terraform/cluster/example.tfvars`를 `terraform.tfvars`로 복사해 채운다. 이 파일과 state는 git에 올라가지 않는다.
 - Docker는 이미지 빌드와 OpenSearch 비밀번호 해시에 쓴다.
 - EIP 3개와 FIS service-linked role을 쓴다. FIS가 한 번에 회수할 수 있는 Spot 수의 기본 한도는 5대다. 한도를 먼저 확인한다.
@@ -67,15 +69,36 @@
 
 ```bash
 scripts/01-infra.sh            # Terraform. plan을 검사한 뒤 그 plan만 적용
-scripts/00-image.sh            # 앱 이미지 빌드와 push. 태그는 덮어쓸 수 없으므로 다시 만들 때는 TAGS로 새 이름을 준다
+scripts/00-image.sh            # 앱 이미지 빌드와 push. 매니페스트가 쓰는 태그를 모두 만든다. 태그는 덮어쓸 수 없으므로 다시 만들 때는 TAGS로 새 이름을 준다
 scripts/02-tunnel.sh start     # 비공개 API endpoint로 가는 터널 (AZ a를 끊는 시험이면: start a)
 scripts/03-platform.sh         # Karpenter, KEDA, kro, Istio, Argo Rollouts, Prometheus (GRAFANA=1이면 대시보드도)
 FAULTS=1 RECORDER=1 scripts/04-fare.sh   # 예매 앱, 제어기, 부하 클라이언트. 두 변수는 시험할 때만 필요하다
 scripts/07-search.sh up        # OpenSearch와 문서 200만 건. park는 노드를 0으로, wake는 다시 켠다
-scripts/06-cost.sh loop &      # 5분마다 비용 추정 기록, 합계는 scripts/06-cost.sh total
+scripts/06-cost.sh loop & cost_pid=$!   # 5분마다 비용 추정 기록, 합계는 scripts/06-cost.sh total. 정리하기 전에 멈춘다
 ```
 
 `01-infra.sh`를 다시 실행하면 Karpenter 큐의 지연이 Terraform의 기본값(0초)으로 돌아가려 하고, 계획 검사가 이 변경을 막는다. 큐의 `DelaySeconds`를 0으로 바꾼 뒤 실행하고, 끝나면 `scripts/04-fare.sh`로 60초를 다시 넣는다.
+
+### 측정하기 전에
+
+**공개된 결과를 먼저 옮긴다.** `measurements/fare`와 `measurements/search`에는 우리가 잰 결과가 들어 있다. 그대로 두면 새 결과가 같은 이름의 파일을 덮어쓰거나, `farebatch.py`가 이미 끝난 것으로 보고 건너뛰거나, 표에 두 결과가 섞인다.
+
+```bash
+mkdir -p measurements/published
+mv measurements/fare measurements/search measurements/published/
+mkdir -p measurements/fare measurements/search
+```
+
+새로 잰 결과만 집계한다. 한 달 99.95% 계산에는 비교, 회수, 단일 장애, 소문을 놓친 특가의 결과가 모두 있어야 하므로 일부만 돌려서는 판정할 수 없다. OpenSearch 시험은 `calibrate`를 먼저 해야 부하를 정하는 `load.json`이 생긴다.
+
+**시험이 건드리는 대상을 확인한다.**
+
+| 시험 | 대상 | 위험 |
+|---|---|---|
+| `reclaim`, `--fault three` | AZ마다 앱 Spot 노드 1대. 통지 2분 뒤 종료 | 앱 Pod가 다른 노드로 옮겨 간다 |
+| `--fault terminate` | AZ마다 앱 노드 1대를 통지 없이 종료. **온디맨드 노드도 고른다** | 처리 중이던 요청이 끊긴다 |
+| `--fault all` | 앱의 Spot 노드 전부 | **같은 계정과 리전의 다른 클러스터까지 EC2 호출이 제한될 수 있다.** 격리된 계정에서만 한다. 계정 소유자가 승인했을 때만 `MASS_RECLAIM=approved`를 지정한다. 없으면 `fare.py`와 `farebatch.py` 모두 시작하지 않는다 |
+| `search.py run --test all` | OpenSearch의 search 노드 3대 | 조회가 온디맨드로 몰린다 |
 
 측정은 `lab_env`가 채우는 환경 변수를 쓴다.
 
@@ -84,13 +107,14 @@ source scripts/lib.sh; lab_env
 python3 bench/fare.py reclaim --label C --long          # 평소 부하에서 AZ마다 Spot 노드 1대 회수
 python3 bench/fare.py reclaim --label K --long          # 같은 시험을 제어기 없이, Karpenter 기본 동작으로
 python3 bench/fare.py sale --arm 5                      # 소문을 듣고 조회 Pod 78개를 미리 띄운 특가(--arm 2는 45개)
-python3 bench/fare.py sale --arm 2 --fault three        # 특가가 열리고 1분 뒤 3대 회수
+python3 bench/fare.py sale --arm 2 --fault three        # 특가 중 3대 회수(열리고 약 75초 뒤 FIS 작업 시작)
 python3 bench/farebatch.py kc --list                    # 정해 둔 목록에서 남은 것
 python3 bench/search.py calibrate                       # search 노드 없이 On-Demand만으로 견디는 조회량
 python3 bench/search.py run --test all                  # search 노드 전부 회수
 python3 bench/farereport.py                             # 표와 판정
 python3 bench/fareslo.py 5                              # 한 달 99.95% 예산으로 환산
 
+kill "$cost_pid"                # 비용 기록을 멈춘다
 scripts/99-down.sh             # 삭제 후 태그와 API로 남은 것이 없는지 확인
 ```
 
@@ -99,8 +123,8 @@ scripts/99-down.sh             # 삭제 후 태그와 API로 남은 것이 없�
 ## 알아 둘 것
 
 - **접속 터널.** EKS는 비공개 API endpoint의 네트워크 인터페이스를 예고 없이 바꾸기도 한다. `02-tunnel.sh`가 끊김을 감지해 새 주소로 다시 붙는다. 접속 호스트를 메모리 512 MB(t4g.nano)로 두었을 때 패키지 정보 갱신 중 메모리가 부족해 호스트가 멎은 적이 있어 t4g.small을 쓴다.
-- **큐 지연 60초의 대가.** 제어기가 죽어 있고 빈자리도 없으면 마지막 Pod의 SIGTERM이 통지 2분을 넘길 수 있다. 긴 요청이 많으면 줄인다. 제어기를 쓰지 않으면 `scripts/04-fare.sh 0`으로 없앤다.
-- **공유 계정의 EC2 호출 한도.** 노드 수십 대를 한꺼번에 회수하면 같은 계정의 다른 클러스터까지 호출이 제한될 수 있다. 그래서 `bench/farebatch.py`는 `MASS_RECLAIM=approved`가 없으면 전부 회수를 하지 않고, 회차마다 CloudTrail을 확인해 다른 쪽이 제한됐으면 멈춘다(`bench/account.py`).
+- **큐 지연 60초의 대가.** 제어기가 멈춰 있고 빈자리도 없으면 마지막 Pod의 SIGTERM이 통지 2분을 넘길 수 있다. 긴 요청이 많으면 줄인다. 제어기를 쓰지 않으면 `scripts/04-fare.sh 0`으로 없앤다.
+- **공유 계정의 EC2 호출 한도.** 노드 수십 대를 한꺼번에 회수하면 같은 계정의 다른 클러스터까지 호출이 제한될 수 있다. 그래서 `bench/fare.py`와 `bench/farebatch.py`는 `MASS_RECLAIM=approved`가 없으면 전부 회수를 시작하지 않는다. `farebatch.py`는 회차마다 CloudTrail을 확인해 다른 쪽이 제한됐으면 멈춘다(`bench/account.py`).
 - **KEDA가 신호를 읽는 주기.** `ScaledObject`의 `pollingInterval: 5`는 여기서 읽는 주기를 바꾸지 않는다. KEDA 2.21은 `minReplicaCount`가 1 이상이고 `idleReplicaCount`, `useCachedMetrics`, `scalingModifiers`를 쓰지 않으면 HPA가 물을 때만 신호를 읽는다([문서](https://keda.sh/docs/2.21/reference/scaledobject-spec/#pollinginterval)). EKS의 HPA 주기는 15초다.
 - **미리 띄울 개수.** 소문 단계별 최소 Pod 수는 `app-manifests/fare/rumour.yaml`의 `LEVEL_PODS`다. 기본값은 45개 구성이다. 78개로 쓰려면 조회의 세 번째 값을 26으로 바꾼다.
 - **OpenSearch와 Pod Identity.** OpenSearch는 플러그인이 `config/` 밖의 파일을 읽지 못하게 막는다. 그래서 S3 플러그인이 쓸 토큰을 `config/aws`에 마운트한다.
@@ -113,7 +137,7 @@ scripts/99-down.sh             # 삭제 후 태그와 API로 남은 것이 없�
 - `scripts/check_plan.py`는 VPC 생성, 기존 리소스 변경·삭제, public LB, public IP, 전 세계에 열린 inbound가 plan에 있으면 적용을 거부한다.
 - API endpoint는 비공개뿐이고 LB, Ingress, 노드 public IP가 없다. 접속 호스트의 보안 그룹에는 inbound 규칙이 없다.
 - 새 서브넷에 `kubernetes.io/role/internal-elb` 태그를 달지 않는다. 같은 VPC의 다른 클러스터가 자기 LB를 이 서브넷에 만들 수 있다.
-- FIS 대상은 새 서브넷의 ARN과 `Project` 태그가 붙은 Spot 노드뿐이다. `scripts/fis_dryrun.py`로 실행 없이 대상만 확인한다. 시험 중 다른 서브넷의 network ACL이 바뀌면 stop condition 알람을 울려 멈춘다.
+- FIS 대상은 새 서브넷의 ARN과 이 클러스터의 앱·search 노드뿐이다. `Project` 태그와 시험 도구가 주입 직전에 붙인 태그로 고른다. 통지가 있는 회수는 Spot만, 통지 없는 종료(`terminate`)는 온디맨드도 대상이다. `scripts/fis_dryrun.py`로 실행 없이 대상만 확인한다. 시험 중 다른 서브넷의 network ACL이 바뀌면 stop condition 알람을 울려 멈춘다.
 - 네트워크 정책으로 `collector`만 인터넷에 나갈 수 있다. User-Agent에는 운영자 정보가 없고, 게시물 본문이나 작성자는 저장하지 않는다.
 
 ## AWS 서비스의 SLA
