@@ -9,7 +9,7 @@ import argparse, collections, concurrent.futures, datetime, json, os, sys, threa
 from metrics import *
 from usage import attach
 from run import AZ, E, ROOT, acls, aws, guard, items, k, log, prices, prom, raw, ready, sh
-from strike import instance_ids, strike
+from strike import instance_ids, quietly, strike
 NF = json.loads(E["NODE_FIS"]); FIS = json.loads(E["FIS"]); NS = "fare"; NORMAL = 200
 RUMOURS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rumours.json")))
 STORY = {  # opens: seconds after the rumoured time, None = never; feed; times the normal load
@@ -115,12 +115,15 @@ def tell(feed, clock, stop, levels):
 
 # ---- faults ----
 def experiment(template):
-    i = aws("fis", "start-experiment", "--experiment-template-id", template, "--tags", f"Project={E['NAME']}")["experiment"]["id"]
-    for _ in range(60):
-        x = aws("fis", "get-experiment", "--id", i)["experiment"]; a = next(iter(x["actions"].values()))
-        if a["state"]["status"] in ("running", "completed") and a.get("startTime"): return i, datetime.datetime.fromisoformat(a["startTime"]).timestamp()   # the moment AWS acts, not the moment we asked
-        if x["state"]["status"] in ("failed", "stopped", "cancelled"): raise SystemExit(f"experiment {x['state']}")
-        time.sleep(0.5)
+    i = aws("fis", "start-experiment", "--experiment-template-id", template, "--tags", f"Project={E['NAME']}")["experiment"]["id"]; log("experiment", i)
+    try:
+        for _ in range(60):
+            x = aws("fis", "get-experiment", "--id", i)["experiment"]; a = next(iter(x["actions"].values()))
+            if a["state"]["status"] in ("running", "completed") and a.get("startTime"): return i, datetime.datetime.fromisoformat(a["startTime"]).timestamp()   # the moment AWS acts, not the moment we asked
+            if x["state"]["status"] in ("failed", "stopped", "cancelled"): raise SystemExit(f"experiment {x['state']}")
+            time.sleep(0.5)
+        raise RuntimeError("the experiment did not start in time")
+    except BaseException: quietly("fis", "stop-experiment", "--id", i); raise   # it may have begun although nobody could see it
 def choose(per_zone, spot=True):
     """The nodes to hit, their instance ids and how many Pods run there. per_zone None = all. Takes the ones with most Pods first: the worst case."""
     on = collections.Counter(p["spec"].get("nodeName") for p in items("pods", "-n", NS, "-l", "app=fare")); got = []
@@ -151,7 +154,7 @@ def inject(name, zone, rec):
         log("fault", name, "on", len(rec.get("nodes", [])), "nodes")
     except BaseException as e:
         rec["error"] = repr(e)[:300]; log("FAULT FAILED", rec["error"])
-        if rec.get("ice"): aws("fis", "stop-experiment", "--id", rec["ice"][0])
+        if rec.get("ice"): quietly("fis", "stop-experiment", "--id", rec["ice"][0])
 
 # ---- reading the diary ----
 def tidy(diary):
