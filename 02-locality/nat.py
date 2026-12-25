@@ -2,7 +2,7 @@
 """Where do image layers go? Three nodes, one per zone, pull an image they have never seen, with and without the S3 gateway endpoint
 in the route table of the nodes (CRITERIA.md, D). Needs lab_env.   nat.py images | run | read
 Changes only the endpoint and the route table that terraform/cluster created, and puts the endpoint back whatever happens."""
-import datetime, json, os, re, subprocess, sys, tempfile, time
+import datetime, json, os, re, signal, subprocess, sys, tempfile, time
 H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, f"{H}/../bench")
 from run import AZ, E, aws, items, k, log, ready, sh
 ORDER = [("without", 1), ("with", 1), ("with", 2), ("without", 2), ("without", 3), ("with", 3)]; MB = 300; OUT = f"{H}/results/nat.json"
@@ -23,7 +23,7 @@ def endpoint(on):
 def images():
     for c, n in ORDER:
         with tempfile.TemporaryDirectory(dir=E["WORK"]) as d:
-            subprocess.run(["cp", f"{H}/app/locality", d], check=True); open(f"{d}/blob", "wb").write(os.urandom(MB * 2**20)); open(f"{d}/Dockerfile", "w").write("FROM scratch\nCOPY locality /locality\nCOPY blob /blob\nUSER 65532:65532\nENTRYPOINT [\"/locality\"]\n")
+            subprocess.run(["cp", f"{H}/app/locality", d], check=True); open(f"{d}/blob", "wb").write(os.urandom(MB * 2**20)); open(f"{d}/Dockerfile", "w").write("FROM scratch\nCOPY --chmod=0755 locality /locality\nCOPY --chmod=0644 blob /blob\nUSER 65532:65532\nENTRYPOINT [\"/locality\"]\n")
             i = f"{E['IMAGE']}:{tag(c, n)}"; env = os.environ | {"DOCKER_CONFIG": f"{E['WORK']}/docker"}
             subprocess.run(["docker", "build", "-q", "--platform", "linux/arm64", "-t", i, d], check=True, env=env); subprocess.run(["docker", "push", "-q", i], check=True, env=env); subprocess.run(["docker", "rmi", i], check=True, env=env, stdout=subprocess.DEVNULL); log("pushed", tag(c, n))
 def pull(c, n):
@@ -42,7 +42,7 @@ def pull(c, n):
         return {"pull_s": sorted(round(60 * int(m[1] or 0) + float(m[2]) / (1000 if m[3] == "ms" else 1), 1) for m in s if m), "image_bytes": sum(size)}
     finally: k("delete", "pod", "-n", "plain", "-l", "app=pull", "--wait=true", t=60)
 def run():
-    rows = []
+    rows = []; signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))   # so that "finally" also runs when somebody stops us
     try:
         for c, n in ORDER:
             endpoint(c == "with"); time.sleep(60 - time.time() % 60); a = time.time(); p = pull(c, n); time.sleep(65); b = (int(time.time()) // 60) * 60; time.sleep(max(0, b - time.time()))
