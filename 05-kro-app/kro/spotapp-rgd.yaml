@@ -39,6 +39,7 @@ spec:
       zones: "[]Zone | required=true"        # in the order in which they get a new version
       services: "[]Service | required=true"
       targetInflight: integer | default=7
+      cpu: string | default="100m"          # what a Pod asks for
       soakSeconds: integer | default=30
       maxErrorPercent: integer | default=2
       mesh: boolean | default=false
@@ -127,7 +128,7 @@ spec:
                   ports: &ports [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
                   readinessProbe: &ready {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
                   lifecycle: &stop {preStop: {sleep: {seconds: 10}}}
-                  resources: &res {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 128Mi}}
+                  resources: &res {requests: {cpu: "${schema.spec.cpu}", memory: 64Mi}, limits: {memory: 128Mi}}
                   securityContext: &sec {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
     - id: scaler
       forEach:

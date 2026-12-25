@@ -1,0 +1,11 @@
+# base.yaml of part 1 keeps everything in this namespace inside the VPC. The controller of part 4 has to reach its queue.
+# Outgoing only; the namespace has no way in from outside.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: reclaim-policy-queue, namespace: fare}
+spec:
+  podSelector: {matchLabels: {app: reclaim-policy}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+      ports: [{port: 443}]
