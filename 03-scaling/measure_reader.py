@@ -13,13 +13,16 @@ def cpu(a, b, who=FIRST):
     d = aws("cloudwatch", "get-metric-statistics", "--namespace", "AWS/RDS", "--metric-name", "CPUUtilization", "--dimensions", f"Name=DBInstanceIdentifier,Value={who}", "--start-time", iso(a), "--end-time", iso(b), "--period", "60", "--statistics", "Average")["Datapoints"]
     return sorted([int(when(x["Timestamp"])), round(x["Average"], 1)] for x in d)
 def iso(t): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
-def calibrate():
+def calibrate(loads=(60, 120, 180, 240, 300, 360, 420), before=()):
     """Two minutes per step, the CPU of the second one. Stops when the reader is full."""
     rows = []
-    for rps in (60, 120, 180, 240, 300, 360, 420):
+    for rps in loads:
         a = (int(time.time()) // 60 + 1) * 60; rate("reader-load", rps, a + 125 - time.time()); time.sleep(a + 122 - time.time()); d = result("reader-load", a + 60, a + 120); q = {x: brief(s, d["bounds"], a + 60, a + 120)[0] for x, s in d["kinds"].items()}; rows.append([rps, a, q]); log(rps, {x: (v["failed"], v["p50_ms"], v["p99_ms"]) for x, v in q.items()})
         if any(v["failed"] or (v["p99_ms"] or 9999) > 500 for v in q.values()): break
-    time.sleep(150); out = [{"rps": r, "cpu_pct": next((v for t, v in cpu(a + 60, a + 120)), None), "p99_ms": {x: v["p99_ms"] for x, v in q.items()}, "failed": sum(v["failed"] for v in q.values())} for r, a, q in rows]; save("reader-calibration", {"steps": out}); log(out)
+    time.sleep(150); out = [{"rps": r, "cpu_pct": next((v for t, v in cpu(a + 60, a + 120)), None), "p99_ms": {x: v["p99_ms"] for x, v in q.items()}, "failed": sum(v["failed"] for v in q.values())} for r, a, q in rows]; out = [*before, *out]; save("reader-calibration", {"steps": out}); log(out); return out
+def full(steps):
+    """The first steps may end far below 80 %: go on until the reader is nearly full, so that no load is a guess."""
+    return steps if max(x["cpu_pct"] or 0 for x in steps) >= 85 else calibrate((700, 1000, 1300, 1600, 1900, 2200), steps)
 def levels(steps, want=(35, 80)):
     """The loads that give 35 % and 80 % of the CPU, on straight lines between the steps of the calibration, rounded to 5."""
     s = [(0, 0)] + [(x["rps"], x["cpu_pct"]) for x in steps if x["cpu_pct"]]; out = []
@@ -63,6 +66,6 @@ def run(rep, low, high, watch=300):
 if __name__ == "__main__":
     if sys.argv[1] == "calibrate": calibrate()
     else:
-        lo, hi = map(float, sys.argv[2:4]) if len(sys.argv) > 3 else levels(load("reader-calibration")["steps"]); log("load", lo, "to", hi)
+        lo, hi = map(float, sys.argv[2:4]) if len(sys.argv) > 3 else levels(full(load("reader-calibration")["steps"])); log("load", lo, "to", hi)
         for rep in (1, 2, 3):
             if not have(f"reader-{rep}"): run(rep, lo, hi)
