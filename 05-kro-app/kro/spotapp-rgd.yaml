@@ -1,0 +1,248 @@
+# One resource for the whole application. People change spec.version once.
+#
+#   SpotApp ─┬─ ZoneRollout          decides which version each zone runs, and writes that into its own status
+#            ├─ ReclaimPolicy        part 4: what happens when a Spot node is taken away. Makes the budgets and temporary Pods
+#            ├─ Deployment  × service × zone      version = rollout.status.versions[zone]
+#            ├─ ScaledObject × service × zone
+#            ├─ Rollout (canary) × service        version = rollout.status.canaryVersion
+#            ├─ AnalysisTemplate
+#            ├─ Service × service
+#            └─ DestinationRule, VirtualService × service      only with spec.mesh
+#
+# Every field has one writer. kro never writes: replicas (KEDA's HPA), PodDisruptionBudgets and temporary Deployments
+# (ReclaimPolicy), versions per zone (ZoneRollout). It only reads the last one.
+# Not in here on purpose: the DynamoDB table (it has to outlive the application), queues and IAM (Terraform), node pools
+# (shared by applications).
+apiVersion: kro.run/v1alpha1
+kind: ResourceGraphDefinition
+metadata: {name: spotapp}
+spec:
+  schema:
+    apiVersion: v1alpha1
+    group: demo.lab
+    kind: SpotApp
+    types:
+      Zone:
+        key: string | required=true
+        name: string | required=true
+      Service:
+        name: string | required=true
+        min: integer | required=true
+        max: integer | required=true
+        longestRequestSeconds: integer | default=50
+        writes: boolean | default=false      # writes bookings, so it gets the table
+    spec:
+      version: string | required=true        # the only field that a deployment changes
+      image: string | required=true
+      table: string | default=""
+      nodePool: string | default="app"
+      zones: "[]Zone | required=true"        # in the order in which they get a new version
+      services: "[]Service | required=true"
+      targetInflight: integer | default=7
+      soakSeconds: integer | default=30
+      maxErrorPercent: integer | default=2
+      mesh: boolean | default=false
+      prometheus: string | default="http://prometheus.monitoring.svc.cluster.local:9090"
+    status:
+      phase: ${rollout.status.phase}
+      versions: ${rollout.status.versions}
+      message: ${rollout.status.?message.orValue("")}
+      reclaiming: ${policy.status.conditions.filter(c, c.type == "Reclaiming").map(c, c.status)[0]}
+    additionalPrinterColumns:
+      - {name: Wanted, type: string, jsonPath: .spec.version}
+      - {name: Phase, type: string, jsonPath: .status.phase}
+      - {name: Versions, type: string, jsonPath: .status.versions}
+      - {name: Message, type: string, jsonPath: .status.message}
+  resources:
+    - id: rollout
+      template:
+        apiVersion: demo.lab/v1alpha1
+        kind: ZoneRollout
+        metadata: {name: "${schema.metadata.name}"}
+        spec:
+          version: ${schema.spec.version}
+          zones: '${schema.spec.zones.map(z, {"key": z.key, "name": z.name})}'
+          services: ${schema.spec.services.map(s, s.name)}
+          reclaimPolicy: ${schema.metadata.name}
+          soakSeconds: ${schema.spec.soakSeconds}
+          maxErrorPercent: ${schema.spec.maxErrorPercent}
+          prometheus: ${schema.spec.prometheus}
+          errorQuery: >-
+            sum(rate(fare_responses_total{svc="$service",role="main",version="$version",zone_key="$zone",result!="ok"}[20s]))
+            / (sum(rate(fare_responses_total{svc="$service",role="main",version="$version",zone_key="$zone"}[20s])) > 1)
+    - id: policy
+      template:
+        apiVersion: demo.lab/v1alpha1
+        kind: ReclaimPolicy
+        metadata: {name: "${schema.metadata.name}"}
+        spec:
+          nodePool: ${schema.spec.nodePool}
+          workloads: '${schema.spec.services.map(s, schema.spec.zones.map(z, {"deployment": s.name + "-" + z.key, "longestRequestSeconds": s.longestRequestSeconds})).flatten()}'
+    - id: service
+      forEach:
+        - svc: ${schema.spec.services}
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata: {name: "${svc.name}"}
+        spec:
+          trafficDistribution: PreferSameZone
+          selector: {app: fare, svc: "${svc.name}"}
+          ports: [{name: http, port: 80, targetPort: 8080}]
+    - id: main
+      forEach:
+        - svc: ${schema.spec.services}
+        - zone: ${schema.spec.zones}
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata: {name: "${svc.name}-${zone.key}", labels: {app: fare, svc: "${svc.name}"}}
+        spec:
+          # no replicas: they belong to the HPA that KEDA makes
+          revisionHistoryLimit: 2
+          strategy: {rollingUpdate: {maxSurge: 25%, maxUnavailable: 0}}
+          selector: {matchLabels: {app: fare, svc: "${svc.name}", zone-key: "${zone.key}", role: main}}
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: fare, svc: "${svc.name}", zone-key: "${zone.key}", role: main, version: "${rollout.status.versions[zone.key]}"}
+            spec:
+              serviceAccountName: app
+              terminationGracePeriodSeconds: 75
+              nodeSelector: {zonal.lab/pool: app, topology.kubernetes.io/zone: "${zone.name}"}
+              tolerations: [{key: zonal.lab/app, operator: Exists, effect: NoSchedule}]
+              topologySpreadConstraints:
+                - {maxSkew: 2, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: fare, svc: "${svc.name}", zone-key: "${zone.key}", role: main}}}
+              containers:
+                - name: app
+                  image: '${schema.spec.image + ":" + rollout.status.versions[zone.key]}'
+                  args: [web]
+                  env: &env
+                    - {name: VERSION, valueFrom: {fieldRef: {fieldPath: "metadata.labels['version']"}}}
+                    - {name: TIER, valueFrom: {fieldRef: {fieldPath: "metadata.labels['role']"}}}
+                    - {name: ZONE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}}
+                    - {name: METRIC, value: fare}
+                    - {name: TABLE, value: '${svc.writes ? schema.spec.table : ""}'}
+                    - {name: DRAIN, value: 55s}
+                  ports: &ports [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+                  readinessProbe: &ready {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+                  lifecycle: &stop {preStop: {sleep: {seconds: 10}}}
+                  resources: &res {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 128Mi}}
+                  securityContext: &sec {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+    - id: scaler
+      forEach:
+        - svc: ${schema.spec.services}
+        - zone: ${schema.spec.zones}
+      template:
+        apiVersion: keda.sh/v1alpha1
+        kind: ScaledObject
+        metadata: {name: "${svc.name}-${zone.key}"}
+        spec:
+          scaleTargetRef: {name: "${svc.name}-${zone.key}"}
+          minReplicaCount: ${svc.min}
+          maxReplicaCount: ${svc.max}
+          triggers:
+            - type: prometheus
+              name: inflight
+              metadata:
+                serverAddress: ${schema.spec.prometheus}
+                threshold: ${string(schema.spec.targetInflight)}
+                query: ${'sum(fare_inflight{svc="' + svc.name + '",zone_key="' + zone.key + '"}) or vector(0)'}
+    - id: canary
+      forEach:
+        - svc: ${schema.spec.services}
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: Rollout
+        metadata: {name: "canary-${svc.name}"}
+        spec:
+          replicas: 1
+          revisionHistoryLimit: 2
+          progressDeadlineSeconds: 120
+          progressDeadlineAbort: true
+          selector: {matchLabels: {app: fare, svc: "${svc.name}", role: canary}}
+          strategy:
+            canary:
+              maxSurge: 1
+              maxUnavailable: 0
+              steps:
+                - setWeight: 50      # one old and one new Pod, next to the Pods of the zones
+                - analysis:
+                    templates: [{templateName: canary}]
+                    args: [{name: svc, value: "${svc.name}"}, {name: version, value: "${rollout.status.canaryVersion}"}]
+          template:
+            metadata:
+              annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+              labels: {app: fare, svc: "${svc.name}", role: canary, version: "${rollout.status.canaryVersion}"}
+            spec:
+              serviceAccountName: app
+              terminationGracePeriodSeconds: 75
+              nodeSelector: {zonal.lab/pool: app}
+              tolerations: [{key: zonal.lab/app, operator: Exists, effect: NoSchedule}]
+              containers:
+                - name: app
+                  image: '${schema.spec.image + ":" + rollout.status.canaryVersion}'
+                  args: [web]
+                  env: *env
+                  ports: *ports
+                  readinessProbe: *ready
+                  lifecycle: *stop
+                  resources: *res
+                  securityContext: *sec
+    - id: analysis
+      template:
+        apiVersion: argoproj.io/v1alpha1
+        kind: AnalysisTemplate
+        metadata: {name: canary}
+        spec:
+          args: [{name: svc}, {name: version}]
+          metrics:
+            - name: errors
+              initialDelay: 15s
+              interval: 5s
+              count: 5
+              failureLimit: 2
+              # No answer is a failure: a canary that nobody asked has not been tested
+              successCondition: '${"len(result) > 0 && result[0] <= " + string(schema.spec.maxErrorPercent) + ".0 / 100"}'
+              failureCondition: '${"len(result) == 0 || result[0] > " + string(schema.spec.maxErrorPercent) + ".0 / 100"}'
+              provider:
+                prometheus:
+                  address: ${schema.spec.prometheus}
+                  query: >-
+                    sum(rate(fare_responses_total{svc="{{args.svc}}",role="canary",version="{{args.version}}",result!="ok"}[20s]))
+                    / (sum(rate(fare_responses_total{svc="{{args.svc}}",role="canary",version="{{args.version}}"}[20s])) > 1)
+    - id: destination
+      includeWhen: ["${schema.spec.mesh}"]
+      forEach:
+        - svc: ${schema.spec.services}
+      template:
+        apiVersion: networking.istio.io/v1
+        kind: DestinationRule
+        metadata: {name: "${svc.name}"}
+        spec:
+          host: ${svc.name + "." + schema.metadata.namespace + ".svc.cluster.local"}
+          trafficPolicy:
+            loadBalancer: {simple: LEAST_REQUEST, localityLbSetting: {enabled: true}}
+            connectionPool: {tcp: {connectTimeout: 500ms}}
+            outlierDetection: {splitExternalLocalOriginErrors: true, consecutiveLocalOriginFailures: 3, consecutive5xxErrors: 0, consecutiveGatewayErrors: 0, interval: 2s, baseEjectionTime: 15s, maxEjectionPercent: 100}
+    - id: route
+      includeWhen: ["${schema.spec.mesh}"]
+      forEach:
+        - svc: ${schema.spec.services}
+      template:
+        apiVersion: networking.istio.io/v1
+        kind: VirtualService
+        metadata: {name: "${svc.name}"}
+        spec:
+          hosts: ["${svc.name}"]
+          http:
+            - name: long     # must outlive the longest request; a retry would start it over
+              match: [{uri: {prefix: /long}}]
+              timeout: 65s
+              retries: {attempts: 0}
+              route: [{destination: {host: "${svc.name}"}}]
+            - name: primary  # a booking is repeated by the client, with its idempotency key, never by the mesh
+              timeout: 2s
+              # Istio refuses the other fields when attempts is 0
+              retries: '${svc.writes ? {"attempts": 0} : {"attempts": 1, "perTryTimeout": "1s", "retryOn": "connect-failure,refused-stream,reset", "retryRemoteLocalities": true}}'
+              route: [{destination: {host: "${svc.name}"}}]

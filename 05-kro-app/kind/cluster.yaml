@@ -1,0 +1,7 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - {role: control-plane, labels: {zonal.lab/pool: system}}
+  - {role: worker, labels: {zonal.lab/pool: app, karpenter.sh/nodepool: app, karpenter.sh/capacity-type: spot, topology.kubernetes.io/zone: kind-a}}
+  - {role: worker, labels: {zonal.lab/pool: app, karpenter.sh/nodepool: app, karpenter.sh/capacity-type: spot, topology.kubernetes.io/zone: kind-b}}
+  - {role: worker, labels: {zonal.lab/pool: app, karpenter.sh/nodepool: app, karpenter.sh/capacity-type: spot, topology.kubernetes.io/zone: kind-c}}

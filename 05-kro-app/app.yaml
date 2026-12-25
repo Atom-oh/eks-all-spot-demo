@@ -1,0 +1,14 @@
+# 앱 전체. 새 버전은 spec.version 한 곳만 바꾼다.
+apiVersion: demo.lab/v1alpha1
+kind: SpotApp
+metadata: {name: fare, namespace: fare}
+spec:
+  version: "${APP_TAG}"
+  image: "${IMAGE}"
+  table: "${TABLE}"
+  mesh: ${MESH}
+  soakSeconds: ${SOAK}
+  zones: [{key: a, name: "${ZONE_A}"}, {key: b, name: "${ZONE_B}"}, {key: c, name: "${ZONE_C}"}]
+  services:
+    - {name: query, min: 3, max: 40, longestRequestSeconds: 50}
+    - {name: book, min: 2, max: 8, longestRequestSeconds: 3, writes: true}

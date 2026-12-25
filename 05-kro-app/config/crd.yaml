@@ -1,0 +1,180 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: zonerollouts.demo.lab
+spec:
+  group: demo.lab
+  names:
+    kind: ZoneRollout
+    listKind: ZoneRolloutList
+    plural: zonerollouts
+    shortNames:
+    - zr
+    singular: zonerollout
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.version
+      name: Wanted
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.zone
+      name: Zone
+      type: string
+    - jsonPath: .status.versions
+      name: Versions
+      type: string
+    - jsonPath: .status.message
+      name: Message
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ZoneRollout decides which version each zone runs. It changes no Deployment: it only writes status.versions and
+          status.canaryVersion, and kro puts these into the Deployments and the canary.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              errorQuery:
+                description: |-
+                  PromQL for the share of failed requests, 0 to 1. $service, $version and $zone are replaced. No answer means "not known",
+                  which never counts as good.
+                type: string
+              maxErrorPercent:
+                default: 2
+                format: int32
+                maximum: 100
+                minimum: 0
+                type: integer
+              prometheus:
+                type: string
+              reclaimPolicy:
+                description: A ReclaimPolicy in the same namespace. No zone moves,
+                  and none is judged, while it reports a reclaim.
+                type: string
+              services:
+                description: Services that move together. The canary of each is the
+                  Argo Rollout canary-<service>.
+                items:
+                  type: string
+                minItems: 1
+                type: array
+              soakSeconds:
+                default: 30
+                description: How long a zone has to run the new version without too
+                  many errors before the next one moves.
+                format: int32
+                minimum: 1
+                type: integer
+              timeoutSeconds:
+                default: 300
+                description: The canary, and each zone, must be done within this time.
+                format: int32
+                minimum: 30
+                type: integer
+              version:
+                description: The version that every zone should run in the end.
+                minLength: 1
+                type: string
+              zones:
+                description: Zones in the order in which they get a new version. The
+                  Deployments are called <service>-<key>.
+                items:
+                  properties:
+                    key:
+                      type: string
+                    name:
+                      type: string
+                  required:
+                  - key
+                  - name
+                  type: object
+                maxItems: 8
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - key
+                x-kubernetes-list-type: map
+            required:
+            - errorQuery
+            - prometheus
+            - services
+            - version
+            - zones
+            type: object
+          status:
+            properties:
+              canaryVersion:
+                description: What the canary should run right now. kro reads this.
+                type: string
+              message:
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                enum:
+                - Stable
+                - Canary
+                - Waiting
+                - Rolling
+                - Soaking
+                - RollingBack
+                - RolledBack
+                type: string
+              previous:
+                additionalProperties:
+                  type: string
+                type: object
+              rejected:
+                description: The version that was refused. It is not tried again until
+                  spec.version changes.
+                type: string
+              since:
+                format: date-time
+                type: string
+              target:
+                description: The version this rollout is about, and what the zones
+                  ran before it. Written before the first zone moves.
+                type: string
+              versions:
+                additionalProperties:
+                  type: string
+                description: What each zone should run right now, by zone key. kro
+                  reads this.
+                type: object
+              zone:
+                description: The zone that is moving, and since when the current phase
+                  lasts.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

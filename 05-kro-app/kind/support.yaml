@@ -1,0 +1,95 @@
+# What the cluster has before the application comes: accounts, metrics, load, and Karpenter's node pool as an object only.
+apiVersion: v1
+kind: Namespace
+metadata: {name: fare}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: monitoring}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: app, namespace: fare}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: prometheus, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: lab-prometheus}
+rules: [{apiGroups: [""], resources: [pods], verbs: [get, list, watch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: lab-prometheus}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab-prometheus}
+subjects: [{kind: ServiceAccount, name: prometheus, namespace: monitoring}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus, namespace: monitoring}
+data:
+  prometheus.yml: |
+    global: {scrape_interval: 5s, scrape_timeout: 4s}
+    scrape_configs:
+      - job_name: ops
+        kubernetes_sd_configs: [{role: pod, namespaces: {names: [fare]}}]
+        relabel_configs:
+          - {source_labels: [__meta_kubernetes_pod_phase], regex: Running, action: keep}
+          - {source_labels: [__meta_kubernetes_pod_container_port_name], regex: metrics, action: keep}
+          - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
+          - {source_labels: [__meta_kubernetes_pod_label_svc], target_label: svc}
+          - {source_labels: [__meta_kubernetes_pod_label_role], target_label: role}
+          - {source_labels: [__meta_kubernetes_pod_label_zone_key], target_label: zone_key}
+          - {source_labels: [__meta_kubernetes_pod_label_version], target_label: version}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus, namespace: monitoring}
+spec:
+  selector: {matchLabels: {app: prometheus}}
+  template:
+    metadata: {labels: {app: prometheus}}
+    spec:
+      serviceAccountName: prometheus
+      nodeSelector: {zonal.lab/pool: system}
+      containers: [{name: prometheus, image: "prom/prometheus:v3.17.0", args: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.retention.time=6h], readinessProbe: {httpGet: {path: /-/ready, port: 9090}}, volumeMounts: [{name: c, mountPath: /etc/prometheus}]}]
+      volumes: [{name: c, configMap: {name: prometheus}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus, namespace: monitoring}
+spec: {selector: {app: prometheus}, ports: [{port: 9090}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: load-query, namespace: fare}
+spec:
+  selector: {matchLabels: {app: load-query}}
+  template:
+    metadata: {labels: {app: load-query}}
+    spec:
+      nodeSelector: {zonal.lab/pool: system}
+      containers: [{name: load, image: "spot-app:v1", args: [load], env: [{name: TARGET, value: "http://query/"}, {name: NEW_CONNECTIONS, value: "1"}], readinessProbe: {httpGet: {path: /readyz, port: 9100}}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: load-book, namespace: fare}
+spec:
+  selector: {matchLabels: {app: load-book}}
+  template:
+    metadata: {labels: {app: load-book}}
+    spec:
+      nodeSelector: {zonal.lab/pool: system}
+      containers: [{name: load, image: "spot-app:v1", args: [load], env: [{name: TARGET, value: "http://book/"}, {name: NEW_CONNECTIONS, value: "1"}], readinessProbe: {httpGet: {path: /readyz, port: 9100}}}]
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: app}
+spec:
+  disruption: {consolidationPolicy: WhenEmptyOrUnderutilized, consolidateAfter: 1m, budgets: [{nodes: 10%}]}
+  template:
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: app}
+      requirements: [{key: karpenter.sh/capacity-type, operator: In, values: [spot, on-demand]}]

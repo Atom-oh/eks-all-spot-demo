@@ -1,0 +1,42 @@
+# The controller of ZoneRollout. Two replicas, one leader, on nodes that are not Spot.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: zone-rollout, namespace: fare}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: zone-rollout, namespace: fare}
+rules:
+  - {apiGroups: [demo.lab], resources: [zonerollouts], verbs: [get, list, watch]}
+  - {apiGroups: [demo.lab], resources: [zonerollouts/status], verbs: [update]}
+  - {apiGroups: [demo.lab], resources: [reclaimpolicies], verbs: [get]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, list, watch]}
+  - {apiGroups: [argoproj.io], resources: [rollouts], verbs: [get]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, create, update]}
+  - {apiGroups: ["", events.k8s.io], resources: [events], verbs: [create, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: zone-rollout, namespace: fare}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: zone-rollout}
+subjects: [{kind: ServiceAccount, name: zone-rollout, namespace: fare}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: zone-rollout, namespace: fare}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: zone-rollout}}
+  template:
+    metadata: {labels: {app: zone-rollout}}
+    spec:
+      serviceAccountName: zone-rollout
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: controller
+          image: ${ROLLOUT_IMAGE}
+          env:
+            - {name: NAMESPACE, value: fare}
+          readinessProbe: {httpGet: {path: /readyz, port: 8081}, periodSeconds: 2}
+          resources: {requests: {cpu: 100m, memory: 96Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

@@ -1,0 +1,54 @@
+# P leader-long 1, about 15 seconds after the first three Pods had gone
+NAME   ACTIVE   NODES                   DISPLACED   MOVED   READY
+fare   True     reclaim-policy-worker   6           3       True
+status:
+  conditions:
+  - lastTransitionTime: "2026-12-25T12:46:32Z"
+    message: ""
+    observedGeneration: 1
+    reason: Watching
+    status: "True"
+    type: Ready
+  - lastTransitionTime: "2026-12-25T12:46:40Z"
+    message: ""
+    observedGeneration: 1
+    reason: NodesTakenAway
+    status: "True"
+    type: Reclaiming
+  nodes:
+  - name: reclaim-policy-worker
+    noticeTime: "2026-12-25T12:46:40Z"
+  observedGeneration: 1
+  workloads:
+  - deployment: query-a
+    displaced:
+    - name: query-a-77bd4bdc95-wcbz7
+      node: reclaim-policy-worker
+      uid: 3c0a0493-7701-4bbd-bdfc-19174ab5f66b
+    - name: query-a-77bd4bdc95-thb4h
+      node: reclaim-policy-worker
+      uid: 66600b8f-04d1-49b8-adc4-993e8e27676b
+    - name: query-a-77bd4bdc95-nxkql
+      node: reclaim-policy-worker
+      uid: bd208047-3a10-421e-b573-d82842631b68
+    - name: query-a-77bd4bdc95-frw8t
+      node: reclaim-policy-worker
+      uid: c888a52e-d838-4b9b-977b-d5c01548f34a
+    - name: query-a-77bd4bdc95-22j8g
+      node: reclaim-policy-worker
+      uid: c9022e9d-3bfd-4b83-850d-cfe7dcfd8d96
+    - name: query-a-77bd4bdc95-wjtfq
+      node: reclaim-policy-worker
+      uid: ec31c71e-efbf-4532-becc-386f6ab47d5c
+    displacedCount: 6
+    moved: 3
+NAME                                 MIN AVAILABLE   MAX UNAVAILABLE   ALLOWED DISRUPTIONS   AGE
+poddisruptionbudget.policy/query-a   N/A             25%               0                     23s
+
+NAME                             READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/load             1/1     1            1           57m
+deployment.apps/query-a          6/9     9            6           29s
+deployment.apps/query-a-temp     3/6     6            3           15s
+deployment.apps/reclaim-policy   2/2     2            2           24s
+deployment.apps/sqs              1/1     1            1           57m
+
