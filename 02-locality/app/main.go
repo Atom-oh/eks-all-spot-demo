@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -100,11 +101,43 @@ type second struct {
 	Other map[int64]int64  `json:"other"` // the same, answered in another zone
 }
 
+const (
+	maxRPS   = 2000 // the plan needs 400
+	maxOpen  = 6000 // requests under way; more than maxRPS for the whole client timeout
+	keepSecs = 1800
+)
+
+// validRate reads {"rps": n, "key": "..."}. The key comes from a Secret, so another Pod cannot start a load.
+func validRate(w http.ResponseWriter, r *http.Request, want string) (float64, int) {
+	var v struct {
+		RPS float64
+		Key string
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&v); err != nil {
+		return 0, http.StatusBadRequest
+	}
+	if len(want) < 16 || subtle.ConstantTimeCompare([]byte(v.Key), []byte(want)) != 1 {
+		return 0, http.StatusForbidden
+	}
+	if v.RPS < 0 || v.RPS > maxRPS {
+		return 0, http.StatusBadRequest
+	}
+	return v.RPS, http.StatusOK
+}
+
+// validRange refuses a range longer than what is kept, so the loop over it stays short.
+func validRange(r *http.Request) (a, b int64, ok bool) {
+	a, e1 := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
+	b, e2 := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
+	return a, b, e1 == nil && e2 == nil && a >= 0 && b >= a && b-a <= keepSecs
+}
+
 func load() error {
 	url, zone := env("TARGET", "http://web/"), os.Getenv("ZONE")
 	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConns: 4000, MaxIdleConnsPerHost: 4000, IdleConnTimeout: 30 * time.Second}}
 	var mu sync.Mutex
 	var rps float64
+	open := make(chan struct{}, maxOpen)
 	secs := map[int64]*second{}
 	one := func(t int64) {
 		start, code, from, n, server := time.Now(), "error", "", int64(0), int64(0)
@@ -148,13 +181,20 @@ func load() error {
 			if n > 0 {
 				if secs[t] == nil {
 					secs[t] = &second{T: t, Codes: map[string]int64{}, Zones: map[string]int64{}, Total: map[int64]int64{}, Same: map[int64]int64{}, Other: map[int64]int64{}}
-					delete(secs, t-1800)
+					delete(secs, t-keepSecs)
 				}
 				secs[t].Sent += n
 			}
 			mu.Unlock()
 			for range n {
-				go one(t)
+				select {
+				case open <- struct{}{}:
+					go func() { defer func() { <-open }(); one(t) }()
+				default: // counted as sent and not answered, never dropped in silence
+					mu.Lock()
+					secs[t].Codes["client_full"]++
+					mu.Unlock()
+				}
 			}
 		}
 	}()
@@ -162,28 +202,36 @@ func load() error {
 	mux.HandleFunc("GET /readyz", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /metrics", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("POST /rate", func(w http.ResponseWriter, r *http.Request) {
-		var v struct{ RPS float64 }
-		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		v, code := validRate(w, r, os.Getenv("CONTROL_KEY"))
+		if code != http.StatusOK {
+			http.Error(w, http.StatusText(code), code)
 			return
 		}
 		mu.Lock()
-		rps = v.RPS
+		rps = v
 		mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"rps": v.RPS, "now": float64(time.Now().UnixMilli()) / 1000})
+		_ = json.NewEncoder(w).Encode(map[string]any{"rps": v, "now": float64(time.Now().UnixMilli()) / 1000})
 	})
 	mux.HandleFunc("GET /result", func(w http.ResponseWriter, r *http.Request) {
-		a, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
-		b, _ := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
-		mu.Lock()
-		defer mu.Unlock()
+		a, b, ok := validRange(r)
+		if !ok {
+			http.Error(w, "from, to: at most 1800 seconds", http.StatusBadRequest)
+			return
+		}
 		out := []*second{}
+		mu.Lock()
 		for t := a; t < b; t++ {
 			if s := secs[t]; s != nil {
 				out = append(out, s)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(out)
+		body, err := json.Marshal(out) // under the lock, but written after it: a slow reader must not hold the clock
+		mu.Unlock()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(body)
 	})
 	return http.ListenAndServe(":9100", mux)
 }

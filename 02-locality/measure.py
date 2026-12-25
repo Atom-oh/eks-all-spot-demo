@@ -5,7 +5,7 @@
   measure.py istiod                                delete the istiod of zone a and watch where the proxies go (C)
   measure.py batch  even|skew                      everything of CRITERIA.md that is not there yet
 Results: results/*.json, zones only. Addresses stay in $WORK/locality, flow.py needs them to read the flow logs."""
-import argparse, collections, concurrent.futures, json, os, subprocess, sys, time
+import argparse, base64, collections, concurrent.futures, json, os, subprocess, sys, time
 H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, f"{H}/../bench")
 from run import AZ, E, items, k, log, raw, ready, sh
 OUT, PRIVATE = f"{H}/results", f"{E['WORK']}/locality"; os.makedirs(OUT, exist_ok=True); os.makedirs(PRIVATE, exist_ok=True)
@@ -37,9 +37,9 @@ def applied():
     return {"trafficDistribution": d, "localityLbSetting": json.loads(k("get", "destinationrule", "web", "-n", "mesh", "-o", "json"))["spec"]["trafficPolicy"]["loadBalancer"]["localityLbSetting"]}
 
 class Clients:
-    def __init__(s): s.pod = {(ns, z): next(p["metadata"]["name"] for p in items("pods", "-n", ns, "-l", f"app=load,zone-key={z}") if ready(p) and not p["metadata"].get("deletionTimestamp")) for ns in NS for z in "abc"}
+    def __init__(s): s.pod = {(ns, z): next(p["metadata"]["name"] for p in items("pods", "-n", ns, "-l", f"app=load,zone-key={z}") if ready(p) and not p["metadata"].get("deletionTimestamp")) for ns in NS for z in "abc"}; s.key = {ns: base64.b64decode(json.loads(k("get", "secret", "control", "-n", ns, "-o", "json"))["data"]["key"]).decode() for ns in NS}
     def url(s, ns, z, path): return f"/api/v1/namespaces/{ns}/pods/{s.pod[ns, z]}:9100/proxy{path}"
-    def rate(s, r): each(lambda q: raw(s.url(*q, "/rate"), {"RPS": r[q[1]]}), list(s.pod))
+    def rate(s, r): each(lambda q: raw(s.url(*q, "/rate"), {"rps": r[q[1]], "key": s.key[q[0]]}), list(s.pod))
     def result(s, a, b): return dict(zip(s.pod, each(lambda q: raw(s.url(*q, f"/result?from={int(a)}&to={int(b)}")), list(s.pod))))
 
 def total(secs, key):

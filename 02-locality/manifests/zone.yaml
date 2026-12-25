@@ -45,7 +45,7 @@ spec:
         - name: load
           image: ${LOC_IMAGE}
           args: [load]
-          env: [{name: ZONE, value: ${Z}}, {name: TARGET, value: "http://web.${NS}.svc.cluster.local/"}]
+          env: [{name: ZONE, value: ${Z}}, {name: TARGET, value: "http://web.${NS}.svc.cluster.local/"}, {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: control, key: key}}}]
           ports: [{name: control, containerPort: 9100}]
           readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2}
           resources: {requests: {cpu: 200m, memory: 128Mi}, limits: {memory: 512Mi}}

@@ -16,5 +16,7 @@ aws ecr describe-images --region "$AWS_REGION" --repository-name "$NAME" --image
 PROM_HASH="$(sha256sum ../platform/prometheus.yaml | cut -c1-8)-loc"; export PROM_HASH
 render ../platform/prometheus.yaml | sed 's/regex: web|signals|fare,/regex: web|signals|fare|mesh|plain,/' | kubectl apply -f - >/dev/null
 kubectl apply -f manifests/base.yaml
+# the clients only take a rate from someone who knows this key; it stays the same when deploy.sh runs again
+for NS in mesh plain; do kubectl get secret control -n "$NS" >/dev/null 2>&1 || openssl rand -hex 24 | tr -d '\n' | kubectl create secret generic control -n "$NS" --from-file=key=/dev/stdin; done
 for NS in mesh plain; do for Z in a b c; do v="ZONE_${Z^^}"; ZONE="${!v}"; envsubst '${NS} ${Z} ${ZONE} ${LOC_IMAGE}' <manifests/zone.yaml | kubectl apply -f -; kubectl scale deploy "web-$Z" -n "$NS" --replicas=3; done; done
 for NS in mesh plain; do kubectl wait deploy --all -n "$NS" --for=condition=Available --timeout=300s; done
