@@ -1,0 +1,6 @@
+app/locality
+terraform/.terraform/
+*.tfstate*
+*.tfvars
+*.tfplan
+__pycache__/

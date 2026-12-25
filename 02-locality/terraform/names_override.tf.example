@@ -1,0 +1,4 @@
+# Two deployments in one account: the rule names must differ. Copied from 02-locality/terraform/names_override.tf
+resource "aws_cloudwatch_event_rule" "guard" {
+  name = "${var.name}-guard-${each.key}"
+}

@@ -1,0 +1,52 @@
+# One zone of one namespace. deploy.sh renders it six times (NS mesh|plain, Z a|b|c).
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web-${Z}, namespace: ${NS}}
+spec:
+  # no "replicas": deploy.sh sets 3, and KEDA owns it in the runs with scaling
+  strategy: {rollingUpdate: {maxSurge: 0, maxUnavailable: 100%}}
+  selector: {matchLabels: {app: web, zone-key: ${Z}}}
+  template:
+    metadata:
+      labels: {app: web, zone-key: ${Z}}
+      annotations: {karpenter.sh/do-not-disrupt: "true", traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      nodeSelector: {zonal.lab/pool: app, topology.kubernetes.io/zone: "${ZONE}"}
+      tolerations: [{key: zonal.lab/app, operator: Exists, effect: NoSchedule}]
+      containers:
+        - name: app
+          image: ${LOC_IMAGE}
+          args: [serve]
+          env: [{name: ZONE, value: ${Z}}]
+          ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2}
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
+          resources: {requests: {cpu: 200m, memory: 64Mi}, limits: {memory: 128Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: load-${Z}, namespace: ${NS}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: load, zone-key: ${Z}}}
+  template:
+    metadata:
+      labels: {app: load, zone-key: ${Z}}
+      annotations: {traffic.sidecar.istio.io/excludeInboundPorts: "9100"}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 2
+      nodeSelector: {zonal.lab/pool: system, topology.kubernetes.io/zone: "${ZONE}"}
+      containers:
+        - name: load
+          image: ${LOC_IMAGE}
+          args: [load]
+          env: [{name: ZONE, value: ${Z}}, {name: TARGET, value: "http://web.${NS}.svc.cluster.local/"}]
+          ports: [{name: control, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2}
+          resources: {requests: {cpu: 200m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

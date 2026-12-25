@@ -1,0 +1,19 @@
+# Condition "on + scaling": every zone grows on its own load. A single autoscaler over all zones would see the average.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: web-${Z}, namespace: ${NS}}
+spec:
+  scaleTargetRef: {name: web-${Z}}
+  minReplicaCount: 3
+  maxReplicaCount: 12
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Pods, value: 12, periodSeconds: 15}]}
+        scaleDown: {stabilizationWindowSeconds: 120}
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc.cluster.local:9090
+        query: sum(locality_inflight{namespace="${NS}",zone="${ZONE}"})
+        threshold: "7"
