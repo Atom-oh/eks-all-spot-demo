@@ -42,7 +42,8 @@ type ZoneRolloutSpec struct {
 	// Services that move together. The canary of each is the Argo Rollout canary-<service>.
 	// +kubebuilder:validation:MinItems=1
 	Services []string `json:"services"`
-	// A ReclaimPolicy in the same namespace. No zone moves, and none is judged, while it reports a reclaim.
+	// A ReclaimPolicy in the same namespace. While it reports a reclaim no zone starts and no soak ends.
+	// Errors while the Pods of a zone are being replaced count all the same.
 	ReclaimPolicy string `json:"reclaimPolicy,omitempty"`
 	// How long a zone has to run the new version without too many errors before the next one moves.
 	// +kubebuilder:default=30

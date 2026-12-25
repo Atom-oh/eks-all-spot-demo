@@ -72,8 +72,9 @@ spec:
               prometheus:
                 type: string
               reclaimPolicy:
-                description: A ReclaimPolicy in the same namespace. No zone moves,
-                  and none is judged, while it reports a reclaim.
+                description: |-
+                  A ReclaimPolicy in the same namespace. While it reports a reclaim no zone starts and no soak ends.
+                  Errors while the Pods of a zone are being replaced count all the same.
                 type: string
               services:
                 description: Services that move together. The canary of each is the
