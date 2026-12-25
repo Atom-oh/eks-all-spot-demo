@@ -57,5 +57,6 @@ cd .. && scripts/99-down.sh
 - `signal-young-1`은 판정에 쓰지 않은 관찰 1회다. Pod가 뜬 지 5분이 안 됐을 때 부하를 올려 CPU 신호가 멈췄다.
 - `db-ready-void-*`는 무효다. readiness probe가 아직 여는 중인 연결까지 셌다. `db-over-*`와 `db-budget-*`의 `connections`에도 여는 중인 연결이 들어 있어 DB의 실제 연결 수가 아니다. 다시 잰 `db-ready-*`는 `connections`(쓸 수 있는 연결)와 `opening`(여는 중)을 나눠 적었다.
 - `db-over-4`는 관찰 1회다. 쓸 수 있는 연결과 여는 중인 연결을 나눠 세려고 더 돌렸고 판정에는 쓰지 않았다. `db-cloudwatch`는 회차별 CloudWatch 값이다. `DatabaseConnections`는 DB 세션이 아니라 TCP 연결을 세므로 한도 100보다 크게 나온다.
+- `reader-calibration`의 마지막 단계(초당 2,200건)에서 실패한 요청은 모두 연결을 새로 맺는 `renewed`의 것이다(`failed_by`). 이 구분은 측정 로그에서 옮겼다.
 - `search-sizes`의 크기는 계획(0.16, 2, 10GB)보다 크다. 그 전의 시험에서 색인한 문서가 쌓였다. 이유는 CRITERIA의 변경 기록에 있다.
 - 지연은 히스토그램 칸의 위쪽 경계다. 실제보다 크게 나올 수 있고 작게 나오지는 않는다.
