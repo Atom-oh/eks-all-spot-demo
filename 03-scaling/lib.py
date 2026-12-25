@@ -56,6 +56,7 @@ class Pods(threading.Thread):
             except (RuntimeError, ValueError, KeyError): pass
             time.sleep(max(.05, 1 - (time.time() - t)))
 def alive(ns, sel): return [p for p in items("pods", "-n", ns, "-l", sel) if ready(p) and not p["metadata"].get("deletionTimestamp")]
+def age(p): return time.time() - __import__("datetime").datetime.fromisoformat(p["status"]["startTime"].replace("Z", "+00:00")).timestamp()
 def rel(t, t0): return round(t - t0, 1) if t else None
 def save(name, o): json.dump(o, open(f"{OUT}/{name}.json", "w"), separators=(",", ":"))
 def have(name): return os.path.exists(f"{OUT}/{name}.json")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """OpenSearch: three search nodes become six under load and three again (CRITERIA.md D).
-measure_search.py prepare | capacity | load LOW HIGH | sizes | reduce
+measure_search.py prepare | capacity | overhead RPS | load LOW HIGH | sizes
 load runs the cases default, noars and warm three times each. The raw readings stay in $WORK/scaling, reduce.py makes results/*.json."""
 import signal as sig, statistics, subprocess
 from lib import *
@@ -103,6 +103,14 @@ def run(case, rep, low, high):
     finally: t2 = int(time.time()); send(0, 0); probe("/stop", {}); w.on = nd.on = th.on = False
     logs(n, w); time.sleep(3); keep(n, {"case": case, "rep": rep, "low": low, "high": high, "start": ts, "t0": t0, "t1": t1, "t2": t2, "done": done, "warm": warmed, "old": sorted(old), "want": w.want, "pods": w.pods, "nodes": nd.nodes, "cpu": th.got, "load": fetch(ts, t2), "probe": probe("/dump", {}, 170)})
     a = answers(fetch(t0, t1), t0, t1); log(n, "growing", a["fail_pct"], a["codes"], a["p99_ms"], "shrinking", answers(fetch(t1, t2), t1, t2)["codes"])
+def overhead(rps, step=60):
+    """Does reading the cluster every second slow the queries down? The same load, three minutes with the probe and three without, in turns."""
+    pause(1); settle(1); send(rps); time.sleep(40); out = []
+    try:
+        for i in range(6):
+            on = i % 2 == 1; probe("/start" if on else "/stop", {}); time.sleep(5); a = int(time.time()) + 1; time.sleep(step + 4); out.append({"probe": on} | answers(fetch(a, a + step), a, a + step)); log(out[-1])
+    finally: probe("/stop", {}); send(0, 0)
+    save("search-overhead", {"kind": "overhead", "rps": rps, "utc": stamp(time.time()), "minutes": out})
 def logs(n, w):
     for p in w.pods:
         o = sh("kubectl", "logs", "-n", NS, p, check=False, t=30)
@@ -111,7 +119,7 @@ def sizes():
     """How long until every one of three search nodes has all copies, for three sizes. No search load: this is the copying alone."""
     pause(1); settle(1); put("offers", {"auto_expand_search_replicas": "false", "number_of_search_replicas": 0}); out = load("search-sizes") if have("search-sizes") else {"kind": "sizes", "type": TYPE, "utc": stamp(time.time()), "runs": []}
     try:
-        for name, times in (("offers", 1), ("size-m", 4), ("size-l", 12)):
+        for name, times in (("offers", 0), ("size-m", 1), ("size-l", 5)):
             if name != "offers" and not any(x["index"] == name for x in ask("/_cat/indices?format=json&h=index")): grow(name, times)
             put(name, {"auto_expand_search_replicas": "false", "number_of_search_replicas": 0}); b = int(ask(f"/_cat/indices/{name}?format=json&bytes=b&h=pri.store.size")[0]["pri.store.size"]); docs = ask(f"/{name}/_count")["count"]
             for rep in range(1, 4):
@@ -125,10 +133,11 @@ def sizes():
                     time.sleep(1)
                 out["runs"].append({"index": name, "docs": docs, "bytes_per_node": b, "rep": rep, "ready_s": round(time.time() - t, 1)}); log(out["runs"][-1]); save("search-sizes", out); put(name, {"auto_expand_search_replicas": "false", "number_of_search_replicas": 0})
     finally: put("offers", {"auto_expand_search_replicas": "0-all"})
+NOTE = "ctx._id = null; StringBuilder b = new StringBuilder(); for (int i = 0; i < 80; i++) { b.append(Long.toString((long) (Math.random() * 1.0E18), 36)); } ctx._source.note = b.toString()"   # about 1 KB that does not compress
 def grow(name, times):
     d = json.load(open(f"{HERE}/../search/index.json")); d["settings"] |= {"number_of_search_replicas": 0, "refresh_interval": "30s"}; ask(f"/{name}", "PUT", d); t = time.time()
-    for i in range(times):   # the same offers again under new ids
-        j = ask("/_reindex?wait_for_completion=false&slices=3", "POST", {"source": {"index": "offers", "size": 5000}, "dest": {"index": name}, "script": {"source": "ctx._id = null"}}, tries=1)["task"]
+    for i in range(times):   # the same offers under new ids, with a note that keeps its size on the disk
+        j = ask("/_reindex?wait_for_completion=false&slices=3", "POST", {"source": {"index": "offers", "size": 5000}, "dest": {"index": name}, "script": {"source": NOTE}}, tries=1)["task"]
         while not (r := ask(f"/_tasks/{j}"))["completed"]: time.sleep(5)
         if r["response"]["failures"]: raise SystemExit(str(r["response"]["failures"])[:300])
         log(name, i + 1, "of", times, round(time.time() - t), "s")
@@ -137,7 +146,8 @@ def grow(name, times):
     ask(f"/{name}/_refresh", "POST")
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if a[0] != "load": {"prepare": prepare, "capacity": capacity, "sizes": sizes}[a[0]]()
+    if a[0] == "overhead": overhead(float(a[1]))
+    elif a[0] != "load": {"prepare": prepare, "capacity": capacity, "sizes": sizes}[a[0]]()
     else:
         def stop(*_): restore(); os._exit(1)
         sig.signal(sig.SIGTERM, stop)   # the watch on the account may end this: nothing may stay switched off then

@@ -30,15 +30,17 @@ def throttle(run=60):
             for app in LIMITS: d = result(f"{app}-load", a, b); o[app] = brief(d["seconds"], d["bounds"], a, b)[0] | used(stat(app, a, b))
             save(n, o); log(n, {x: [o[x][y] for y in ("cores", "throttled_pct", "p50_ms", "p99_ms", "inflight", "failed")] for x in LIMITS}); time.sleep(6)
     scale(LIMITS, 0)
-def signal(calm=75, surge=180):
+def steady(a, old):
+    p = alive("scaling", f"app={a}"); return len(p) == 3 and min(map(age, p)) >= old
+def signal(calm=75, surge=180, old=360):   # old: the autoscaler leaves out the CPU of a Pod that is not Ready in its first five minutes
     c = load("cpu-calibration")["rps_per_core"]; lo, hi = 3 * c * .4, 3 * c * 1.2
     for rep in (1, 2, 3):
         n = f"signal-{rep}"
         if have(n): continue
         t = time.time(); told = 0
-        while time.time() - t < calm or any(len(alive("scaling", f"app={a}")) != 3 for a in SIGNALS):   # metrics-server has to know the calm load first
+        while time.time() - t < calm or not all(steady(a, old) for a in SIGNALS):   # metrics-server has to know the calm load first
             if time.time() - told > 60: both(lambda a: rate(f"{a}-load", lo, 150), SIGNALS); told = time.time()
-            if time.time() - t > 420: raise SystemExit("not at three Pods")
+            if time.time() - t > 1500: raise SystemExit("not at three Pods")
             time.sleep(3)
         both(lambda a: rate(f"{a}-load", lo, 150), SIGNALS); w = Pods("scaling", "part=server"); w.start(); time.sleep(22)
         both(lambda a: rate(f"{a}-load", hi, surge + 4), SIGNALS); t0 = int(time.time()); time.sleep(surge + 7); w.on = False
