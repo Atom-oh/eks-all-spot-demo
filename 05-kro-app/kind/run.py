@@ -50,7 +50,7 @@ KIND = {"N": "spotapp", "O": "fareapp"}
 
 def clean():
     for x in KIND.values(): k("delete", x, "fare", "--ignore-not-found", "--timeout=60s", check=False)
-    k("delete", "service", *RATE, "--ignore-not-found"); k("delete", "analysisruns,jobs", "--all", "--ignore-not-found"); k("delete", "pods", "-l", "app=fare", "--grace-period=0", "--force", "--ignore-not-found")
+    k("delete", "deploy", "guard", "--ignore-not-found"); k("delete", "service", *RATE, "--ignore-not-found"); k("delete", "analysisruns,jobs", "--all", "--ignore-not-found"); k("delete", "pods", "-l", "app=fare", "--grace-period=0", "--force", "--ignore-not-found")
     wait(lambda: not items("pods", "-l", "app=fare"), 60, "the old application to go")
 
 def load(svc, path, body=None):
@@ -72,6 +72,7 @@ def one(d, case, n):
         clean(); w = Watch("pods", "-l", "app=fare"); t = time.time()
         if d == "O": sh("kubectl", "apply", "-f", ".work/old-support.yaml")
         k("apply", "-f", "-", inp=app(d, "v1")); wait(lambda: runs("v1"), 240, "17 ready Pods of v1")
+        if d == "O": wait(lambda: len(get("fareapp", "fare")["spec"].get("rollout", {}).get("versions", {})) == 3 and not [p for p in alive() if lab(p)["role"] == "temp"], 60, "the guard to write the versions of the zones")
         if d == "N": wait(lambda: get("spotapp", "fare").get("status", {}).get("phase") == "Stable", 60, "phase Stable")
         took = round(time.time() - t, 1); w.stop()
         if case == "deploy":
@@ -116,7 +117,7 @@ def one(d, case, n):
     end = {z: sorted({lab(p)["version"] for p in alive() if lab(p).get("zone-key", "canary") == z}) for z in ("canary", "a", "b", "c")}
     steps = []
     for t, _, o in cr.log:
-        s = o.get("status", {}); x = [s.get("phase"), s.get("versions"), s.get("message")]
+        s = o.get("status", {}); x = [s.get("phase"), s.get("versions"), s.get("message")] if d == "N" else ["-", o["spec"].get("rollout", {}).get("versions"), o["spec"]["version"]]
         if t >= t0 and x[0] and (not steps or steps[-1][1:] != x): steps.append([rel(t), *x])
     order = all(z in first for z in "abc") and all(first[y] >= last.get(f"{x}:old", 1e9) for x, y in ("ab", "bc"))
     r = {"new": new, "acted_s": rel(acted), "killed": hit, "done_s": rel(done), "first_new_pod_s": first, "last_pod_left_s": last, "one_zone_at_a_time": order, "end": end, "min_ready_per_zone": low, "sent": sent, "failed": fail, "failed_by_second": by, "steps": steps}
