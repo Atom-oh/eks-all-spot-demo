@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: reader-load, namespace: scaling}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: reader-load}}
+  template:
+    metadata: {labels: {app: reader-load, part: client}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: load
+          image: ${SCALING_IMAGE}
+          args: [reader]
+          env:
+            - {name: DB_HOST, value: "${DB_READER}"}
+            - {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: db-app, key: password}}}
+            - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: control, key: key}}}
+          ports: [{name: control, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2}
+          resources: {requests: {cpu: 200m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: scaling}
+---
+# One instance type, On-Demand: nothing but the settings differs between the Pods that are compared.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: scaling}
+spec:
+  template:
+    metadata: {labels: {zonal.lab/pool: scaling}}
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: lab}
+      expireAfter: Never
+      taints: [{key: zonal.lab/scaling, effect: NoSchedule}]
+      requirements:
+        - {key: karpenter.sh/capacity-type, operator: In, values: [on-demand]}
+        - {key: kubernetes.io/arch, operator: In, values: [arm64]}
+        - {key: node.kubernetes.io/instance-type, operator: In, values: [c7g.xlarge]}
+  limits: {cpu: "40"}
+  disruption: {consolidationPolicy: WhenEmpty, consolidateAfter: 30m}   # nodes stay for the next run: this measures signals, not nodes

@@ -1,0 +1,31 @@
+# Search nodes of a fixed type for the comparison, and the probe that watches OpenSearch from inside the namespace.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: probe, namespace: search}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: load, client-zone: probe}}
+  template:
+    metadata: {labels: {app: load, client-zone: probe}}   # "load": the NetworkPolicy lets the API server reach the control port of these Pods only
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: probe
+          image: ${SCALING_IMAGE}
+          args: [probe]
+          env:
+            - {name: ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: opensearch-admin, key: password}}}
+            - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: control, key: key}}}
+          ports: [{name: control, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2}
+          resources: {requests: {cpu: 200m, memory: 256Mi}, limits: {memory: 1Gi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: ca, mountPath: /tls}]
+      volumes: [{name: ca, secret: {secretName: opensearch-ca}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: usage, namespace: monitoring}   # the Prometheus that reads the kubelets: CPU of the search containers
+spec: {selector: {app: usage}, ports: [{port: 9090}]}

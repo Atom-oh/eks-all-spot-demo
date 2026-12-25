@@ -1,0 +1,57 @@
+# One server with its Service and its own client. JOB cpu or db.
+apiVersion: v1
+kind: Service
+metadata: {name: ${APP}, namespace: scaling}
+spec: {selector: {app: ${APP}}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ${APP}, namespace: scaling}
+spec:
+  replicas: 0
+  strategy: {rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector: {matchLabels: {app: ${APP}}}
+  template:
+    metadata: {labels: {app: ${APP}, part: server}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      nodeSelector: {zonal.lab/pool: ${POOL_LABEL}}
+      tolerations: [{key: zonal.lab/scaling, operator: Exists, effect: NoSchedule}]
+      ${SPREAD}
+      containers:
+        - name: app
+          image: ${SCALING_IMAGE}
+          args: [${JOB}]
+          env:
+            - {name: POD, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: DRAIN_S, value: "8"}
+            ${ENV}
+          ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2}
+          resources: ${RESOURCES}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ${APP}-load, namespace: scaling}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: ${APP}-load}}
+  template:
+    metadata: {labels: {app: ${APP}-load, part: client}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: load
+          image: ${SCALING_IMAGE}
+          args: [load]
+          env:
+            - {name: TARGET, value: "http://${APP}.scaling.svc.cluster.local./"}
+            - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: control, key: key}}}
+          ports: [{name: control, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2}
+          resources: {requests: {cpu: 100m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

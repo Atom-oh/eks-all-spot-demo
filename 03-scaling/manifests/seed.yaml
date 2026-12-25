@@ -1,0 +1,20 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: seed, namespace: scaling}
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: seed
+          image: ${SCALING_IMAGE}
+          args: [seed]
+          env:
+            - {name: DB_HOST, value: "${DB_WRITER}"}
+            - {name: MASTER_PASSWORD, valueFrom: {secretKeyRef: {name: db-master, key: password}}}
+            - {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: db-app, key: password}}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

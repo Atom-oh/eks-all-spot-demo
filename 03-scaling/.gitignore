@@ -1,0 +1,7 @@
+app/scaling
+app/rds-ca.pem
+results.published/
+__pycache__/
+.terraform/
+*.tfstate*
+names_override.tf

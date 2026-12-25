@@ -1,0 +1,23 @@
+# The same Deployment twice, and nothing differs but the signal. The behaviour of the autoscaler is the same too.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: by-cpu, namespace: scaling}
+spec:
+  scaleTargetRef: {name: by-cpu}
+  minReplicaCount: 3
+  maxReplicaCount: 10
+  advanced: {horizontalPodAutoscalerConfig: {behavior: {scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Percent, value: 100, periodSeconds: 15}]}, scaleDown: {stabilizationWindowSeconds: 60, policies: [{type: Percent, value: 100, periodSeconds: 15}]}}}}
+  triggers: [{type: cpu, metricType: Utilization, metadata: {value: "70"}}]   # of the request; metrics-server
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: by-inflight, namespace: scaling}
+spec:
+  scaleTargetRef: {name: by-inflight}
+  minReplicaCount: 3
+  maxReplicaCount: 10
+  advanced: {horizontalPodAutoscalerConfig: {behavior: {scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Percent, value: 100, periodSeconds: 15}]}, scaleDown: {stabilizationWindowSeconds: 60, policies: [{type: Percent, value: 100, periodSeconds: 15}]}}}}
+  triggers:
+    - type: prometheus
+      metricType: AverageValue
+      metadata: {serverAddress: "http://prometheus.monitoring:9090", query: 'sum(avg_over_time(app_inflight{namespace="scaling",pod=~"by-inflight-.*"}[15s]))', threshold: "${INFLIGHT_TARGET}"}

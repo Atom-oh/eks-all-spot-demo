@@ -1,0 +1,12 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: db, namespace: scaling}
+spec:
+  scaleTargetRef: {name: db}
+  minReplicaCount: 4
+  maxReplicaCount: 12
+  advanced: {horizontalPodAutoscalerConfig: {behavior: {scaleUp: {stabilizationWindowSeconds: 0, policies: [{type: Percent, value: 100, periodSeconds: 15}]}, scaleDown: {stabilizationWindowSeconds: 60}}}}
+  triggers:
+    - type: prometheus
+      metricType: AverageValue
+      metadata: {serverAddress: "http://prometheus.monitoring:9090", query: 'sum(avg_over_time(app_inflight{namespace="scaling",pod=~"db-.*"}[15s]))', threshold: "${DB_INFLIGHT}"}

@@ -1,0 +1,14 @@
+# One per zone, all with the same signal: mean CPU of the search containers, as a part of their limit of 2 cores.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: search-${Z}, namespace: search}
+spec:
+  scaleTargetRef: {name: search-${Z}}
+  minReplicaCount: 1
+  maxReplicaCount: 2
+  pollingInterval: 15
+  advanced: {horizontalPodAutoscalerConfig: {behavior: {scaleUp: {stabilizationWindowSeconds: 0}, scaleDown: {stabilizationWindowSeconds: 60}}}}
+  triggers:
+    - type: prometheus
+      metricType: Value
+      metadata: {serverAddress: "http://usage.monitoring:9090", query: 'avg(sum by (pod) (rate(container_cpu_usage_seconds_total{namespace="search",container="opensearch",pod=~"search-.*"}[1m]))) / 2', threshold: "${SEARCH_CPU}"}
