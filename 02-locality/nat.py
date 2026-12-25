@@ -37,7 +37,7 @@ def pull(c, n):
             if len(p) == 3 and all(map(ready, p)): break
             time.sleep(2)
         else: raise RuntimeError("the images did not arrive")
-        ev = [x["message"] for x in items("events", "-n", "plain") if x["reason"] == "Pulled" and x["involvedObject"]["name"].startswith(name + "-")]
+        ev = [x["message"] for x in items("events", "-n", "plain") if x["reason"] == "Pulled" and x["involvedObject"]["name"].startswith(name + "-") and i in x["message"]]   # events outlive a run by an hour
         s = [re.search(r"in (?:(\d+)m)?([\d.]+)(ms|s)\b", m) for m in ev]; size = [int(m[1]) for m in (re.search(r"Image size: (\d+)", x) for x in ev) if m]
         return {"pull_s": sorted(round(60 * int(m[1] or 0) + float(m[2]) / (1000 if m[3] == "ms" else 1), 1) for m in s if m), "image_bytes": sum(size)}
     finally: k("delete", "pod", "-n", "plain", "-l", "app=pull", "--wait=true", t=60)
