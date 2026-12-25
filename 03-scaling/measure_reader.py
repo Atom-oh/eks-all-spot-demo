@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aurora: from a jump of the load to the first query that a new reader answers (CRITERIA.md C).   measure_reader.py calibrate | run
+"""Aurora: from a jump of the load to the first query that a new reader answers (CRITERIA.md C).   measure_reader.py calibrate | run [LOW HIGH]
 Aurora Auto Scaling adds the reader. The names of the instances stay in $WORK; the results only say "first" and "new"."""
 import datetime
 from lib import *
@@ -20,6 +20,11 @@ def calibrate():
         a = (int(time.time()) // 60 + 1) * 60; rate("reader-load", rps, a + 125 - time.time()); time.sleep(a + 122 - time.time()); d = result("reader-load", a + 60, a + 120); q = {x: brief(s, d["bounds"], a + 60, a + 120)[0] for x, s in d["kinds"].items()}; rows.append([rps, a, q]); log(rps, {x: (v["failed"], v["p50_ms"], v["p99_ms"]) for x, v in q.items()})
         if any(v["failed"] or (v["p99_ms"] or 9999) > 500 for v in q.values()): break
     time.sleep(150); out = [{"rps": r, "cpu_pct": next((v for t, v in cpu(a + 60, a + 120)), None), "p99_ms": {x: v["p99_ms"] for x, v in q.items()}, "failed": sum(v["failed"] for v in q.values())} for r, a, q in rows]; save("reader-calibration", {"steps": out}); log(out)
+def levels(steps, want=(35, 80)):
+    """The loads that give 35 % and 80 % of the CPU, on straight lines between the steps of the calibration, rounded to 5."""
+    s = [(0, 0)] + [(x["rps"], x["cpu_pct"]) for x in steps if x["cpu_pct"]]; out = []
+    for w in want: (r0, c0), (r1, c1) = next(((a, b) for a, b in zip(s, s[1:]) if a[1] < w <= b[1]), s[-2:]); out.append(5 * round((r0 + (w - c0) * (r1 - r0) / (c1 - c0)) / 5))
+    return out
 def run(rep, low, high, watch=300):
     n = f"reader-{rep}"; T = time.time
     while True:
@@ -58,5 +63,6 @@ def run(rep, low, high, watch=300):
 if __name__ == "__main__":
     if sys.argv[1] == "calibrate": calibrate()
     else:
+        lo, hi = map(float, sys.argv[2:4]) if len(sys.argv) > 3 else levels(load("reader-calibration")["steps"]); log("load", lo, "to", hi)
         for rep in (1, 2, 3):
-            if not have(f"reader-{rep}"): run(rep, float(sys.argv[2]), float(sys.argv[3]))
+            if not have(f"reader-{rep}"): run(rep, lo, hi)

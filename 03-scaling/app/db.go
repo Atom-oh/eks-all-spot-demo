@@ -49,6 +49,12 @@ func why(err error) string {
 	return "error"
 }
 
+// usable leaves out the connections that are still being opened. TotalConns counts them too, also those the database is about to refuse.
+func usable(s interface {
+	AcquiredConns() int32
+	IdleConns() int32
+}) int32 { return s.AcquiredConns() + s.IdleConns() }
+
 // dbServer holds one connection for HOLD_MS per request, as an application does that computes or calls somebody inside a transaction.
 // The pool is filled at the start and kept full (minimum = maximum), as HikariCP does by default.
 func dbServer() error {
@@ -90,13 +96,13 @@ func dbServer() error {
 	})
 	ops := http.NewServeMux()
 	ops.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		if strict && pool.Stat().TotalConns() < c.MaxConns { // ready only with the whole pool
+		if strict && usable(pool.Stat()) < c.MaxConns { // ready only with the whole pool
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	})
 	ops.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
 		s := pool.Stat()
-		fmt.Fprintf(w, "app_inflight %d\napp_pool_total %d\napp_pool_used %d\n", inflight.Load(), s.TotalConns(), s.AcquiredConns())
+		fmt.Fprintf(w, "app_inflight %d\napp_pool_total %d\napp_pool_used %d\napp_pool_opening %d\n", inflight.Load(), usable(s), s.AcquiredConns(), s.ConstructingConns())
 	})
 	return serve(app, ops)
 }

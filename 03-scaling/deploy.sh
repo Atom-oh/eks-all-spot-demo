@@ -3,7 +3,7 @@
 #   deploy.sh image | aurora | servers | users | search | down
 # "users" comes before scripts/07-search.sh up, "search" after it. "down" comes before scripts/99-down.sh and proves that nothing of Aurora is left.
 cd "$(dirname "$0")"; source ../scripts/lib.sh; lab_env; set -u
-TAG="${SCALING_TAG:-sc1}"; export SCALING_IMAGE="$IMAGE:$TAG"
+TAG="${SCALING_TAG:-sc2}"; export SCALING_IMAGE="$IMAGE:$TAG"
 CLUSTER="$NAME-aurora"; R=(--region "$AWS_REGION" --output text)
 tf() { local c="$1"; shift; terraform -chdir=terraform "$c" "$@" -input=false -var "region=$AWS_REGION" -var "name=$NAME" -var "vpc_id=$(terraform -chdir="$TF" output -raw vpc_id)" -var "subnet_ids={a=\"$SUBNET_A\",b=\"$SUBNET_B\",c=\"$SUBNET_C\"}" -var "zones={a=\"$ZONE_A\",b=\"$ZONE_B\",c=\"$ZONE_C\"}"; }
 secret() { kubectl get secret "$2" -n "$1" >/dev/null 2>&1 || openssl rand -hex 24 | tr -d '\n' | kubectl create secret generic "$2" -n "$1" --from-file="$3=/dev/stdin"; }

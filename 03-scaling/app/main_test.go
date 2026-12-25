@@ -97,3 +97,15 @@ func TestWhy(t *testing.T) {
 		}
 	}
 }
+
+type pool struct{ used, idle int32 }
+
+func (p pool) AcquiredConns() int32 { return p.used }
+func (p pool) IdleConns() int32     { return p.idle }
+
+// The first version asked TotalConns: Pods were Ready while the database refused what they were opening.
+func TestUsableLeavesOutConnectionsBeingOpened(t *testing.T) {
+	if n := usable(pool{used: 2, idle: 3}); n != 5 {
+		t.Fatal(n)
+	}
+}

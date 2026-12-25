@@ -51,4 +51,5 @@ def reduce(name):
          "probe": {"missed": dict(miss), "slowest_ms": slow}}
     json.dump(o, open(f"{H}/results/{name}.json", "w"), separators=(",", ":"))
     g = o["growing"]; print(name, "ready", o["ready_s"], "copies", o["all_copies_s"], "growing", g["failed"], g["success_pct"], "joining", o["joining"] and (o["joining"]["failed"], o["joining"]["p99_ms"]), "shrinking", o["shrinking"]["failed"], o["shrinking"]["success_pct"], {n: (x["node_ready"], x["pod_ready"], x["first_copy_started"], x["first_60s"]) for n, x in nodes.items()})
-for n in sys.argv[1:] or sorted(os.path.basename(p)[:-5] for p in glob.glob(f"{W}/search-*-?.json")): reduce(n)
+if __name__ == "__main__":
+    for n in sys.argv[1:] or sorted(os.path.basename(p)[:-5] for p in glob.glob(f"{W}/search-*-?.json")): reduce(n)
