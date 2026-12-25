@@ -339,7 +339,9 @@ func (r *reclaimer) temporary(ctx context.Context, p *api.ReclaimPolicy, main *a
 		Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: capacity, Operator: corev1.NodeSelectorOpIn, Values: prefer}}}}}}
 	sel := maps.Clone(main.Spec.Selector.MatchLabels)
 	sel["role"] = "temp"
-	d.Labels = maps.Clone(main.Labels)
+	// Only the labels that say which workload this is. The others can belong to the tool that made the main Deployment:
+	// with its label for "part of this set" kro 0.10 deleted the copy again within a second (part 5).
+	d.Labels = maps.Clone(sel)
 	d.Spec = appsv1.DeploymentSpec{Replicas: &size, Selector: &metav1.LabelSelector{MatchLabels: sel}, Template: *t}
 	if err := controllerutil.SetControllerReference(p, d, r.Scheme()); err != nil {
 		return err

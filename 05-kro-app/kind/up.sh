@@ -9,7 +9,7 @@ images() { ../image.sh ../../app app spot-app:v1; for t in v2 v3-bad v4-late v5;
   ../image.sh ../../04-crd-controller reclaim-policy reclaim-policy:part4; ../image.sh ../controller zone-rollout zone-rollout:part5; }
 images & P=$!
 docker image inspect $PROM >/dev/null 2>&1 || docker pull -q $PROM &
-kind get clusters | grep -qx $NAME || kind create cluster --name $NAME --config cluster.yaml --image $KNODE --wait 120s
+kind get clusters | grep -qx $NAME || kind create cluster --name $NAME --config ${CONFIG:-cluster.yaml} --image $KNODE --wait 120s
 wait $P; wait
 kind load docker-image --name $NAME spot-app:{v1,v2,v3-bad,v4-late,v5} reclaim-policy:part4 zone-rollout:part5 $PROM
 kubectl taint node -l zonal.lab/pool=system node-role.kubernetes.io/control-plane- >/dev/null 2>&1 || true

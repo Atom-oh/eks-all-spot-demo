@@ -91,9 +91,9 @@ def account_ok(final=False):
 def risky(t0): json.dump([json.load(open(RISKY))[0] if os.path.exists(RISKY) else t0, time.time()], open(RISKY, "w"))   # from the first call that nobody has looked at yet
 STRIKES = f"{E['WORK']}/strikes.txt"
 def allowed(ids):
-    """At most three reclaims for this whole part, void ones included, and only nodes that this deployment made."""
+    """At most four reclaims for this whole part (one before and three after the repair, see CRITERIA.md), and only nodes that this deployment made."""
     n = len(open(STRIKES).read().split()) if os.path.exists(STRIKES) else 0
-    if n >= 3: raise PermissionError("three reclaims are done, more need the agreement of the owner")
+    if n >= 4: raise PermissionError("four reclaims are done, more need the agreement of the owner")
     L = [i for x in fare.aws("ec2", "describe-instances", "--instance-ids", *ids)["Reservations"] for i in x["Instances"]]
     for i in L:
         t = {x["Key"]: x["Value"] for x in i["Tags"]}
@@ -117,7 +117,7 @@ def one(case, n):
     if case == "deploy": return deploy(n)
     if case == "reclaim": account_ok()
     book = epoch(); rate(RPS); old = settle(); new = BAD.get(case) or ("v2" if old == "v1" else "v1")
-    P, R, Q = Watch("pods", "-l", "app=fare"), Watch("zonerollout", "fare"), Watch("reclaimpolicy", "fare"); time.sleep(3); t0 = time.time(); want(new); log("version", old, "->", new); done, f = None, {}
+    P, R, Q, X = Watch("pods", "-l", "app=fare"), Watch("zonerollout", "fare"), Watch("reclaimpolicy", "fare"), Watch("deploy", "-l", "app=fare"); time.sleep(3); t0 = time.time(); want(new); log("version", old, "->", new); done, f = None, {}
     def fault():
         try:
             names, ids, f["pods_on_them"] = fare.choose(1); f["nodes"] = len(names); allowed(ids); f["id"], f["at"] = strike(fare.NF["reclaim"], ids, fare.experiment); time.sleep(max(0, f["at"] + 6 - time.time()))
@@ -133,7 +133,7 @@ def one(case, n):
         time.sleep(1)
     if th: th.join()
     time.sleep(5); stop = time.time()
-    for w in (P, R, Q): w.stop()
+    for w in (P, R, Q, X): w.stop()
     per = {z: fare.result(z, t0, stop - 3)["seconds"] for z in "abc"}; rel = lambda t: t and round(t - t0, 1); sent, fail, by, answers = {}, {}, {}, collections.Counter()
     for q in ("query", "book"):
         x = [s for z in per for s in per[z].get(q, [])]; sent[q] = sum(s["sent"] for s in x); fail[q] = sum(map(failed, x)); by[q] = collections.Counter()
@@ -167,7 +167,11 @@ def one(case, n):
     good = {"one_zone_at_a_time": order, "all_new": ok_end(new), "failed_at_most_0.1%": share <= 0.001}
     r["pass"] = {"canary-bad": {"no_zone_ran_it": not set("abc") & set(first), "back_in_240s": ok_end(old) and done - t0 <= 240}, "late-bad": {"b_and_c_never_ran_it": not set("bc") & set(first), "back_in_360s": ok_end(old) and done - t0 <= 360},
                  "reclaim": good | {"no_zone_started_during_the_reclaim": any(x for _, x in recl) and not any(held(t) for t in turned.values())}}.get(case, good) | {"ledger": led["ok"]}
-    if case == "reclaim": risky(t0)
+    if case == "reclaim":
+        risky(t0); made = collections.defaultdict(set)
+        for _, _, o in X.log:
+            if o["metadata"]["name"].endswith("-temp"): made[o["metadata"]["name"]].add(o["metadata"]["uid"])
+        r["temporary_made"] = {q: len(v) for q, v in sorted(made.items())}; r["controller"] = get("deploy", "reclaim-policy")["spec"]["template"]["spec"]["containers"][0]["image"].split(":")[-1]
     if f.get("error") or not r["load_ok"]: r["void"] = f.get("error") or "less than 99 % of the planned load was sent"
     save(case, n, r)
     if r.get("void"): raise SystemExit("VOID " + r["void"])
@@ -180,6 +184,6 @@ def save(case, n, r):
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     if sys.argv[1] != "all": one(sys.argv[1], int(sys.argv[2])); sys.exit()
-    for case, n in [("deploy", n) for n in (1, 2, 3)] + [(c, n) for n in (1, 2, 3) for c in ROUND]:
+    for case, n in [("deploy", n) for n in (1, 2, 3)] + [(c, n) for n in (1, 2, 3) for c in ROUND] + [("reclaim", 4)]:
         if not os.path.exists(f"{OUT}/{case}-{n}.json"): one(case, n)
     rate(0); account_ok()

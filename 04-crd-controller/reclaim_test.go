@@ -65,7 +65,7 @@ func TestEveryStepWithANewProcess(t *testing.T) {
 	objs := []client.Object{pool,
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "spot", Labels: map[string]string{poolLabel: "app"}, Annotations: map[string]string{noticeAt: time.Now().UTC().Format(time.RFC3339)}}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "stay", Labels: map[string]string{poolLabel: "app"}}},
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: "fare", Name: "web"}, Spec: appsv1.DeploymentSpec{Replicas: &size, Selector: &metav1.LabelSelector{MatchLabels: labels}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}}}},
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: "fare", Name: "web", Labels: map[string]string{"app": "fare", "applyset.kubernetes.io/part-of": "somebody"}}, Spec: appsv1.DeploymentSpec{Replicas: &size, Selector: &metav1.LabelSelector{MatchLabels: labels}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}}}},
 		&api.ReclaimPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "fare", Name: "p", UID: "policy"}, Spec: api.ReclaimPolicySpec{NodePool: "app", PreStopSeconds: 10, TemporaryPodsPrefer: []api.CapacityType{"on-demand"}, Workloads: []api.Workload{{Deployment: "web", LongestRequestSeconds: 50, MaxUnavailable: &quarter}}}},
 	}
 	for i := range 9 {
@@ -106,6 +106,9 @@ func TestEveryStepWithANewProcess(t *testing.T) {
 	temp := &appsv1.Deployment{}
 	if err := c.Get(ctx, client.ObjectKey{Namespace: "fare", Name: "web-temp"}, temp); err != nil || *temp.Spec.Replicas != 6 || len(temp.OwnerReferences) != 1 {
 		t.Fatalf("temporary: %v %+v", err, temp)
+	}
+	if len(temp.Labels) != 2 || temp.Labels["role"] != "temp" {
+		t.Fatalf("temporary: labels of somebody else were copied: %v", temp.Labels)
 	}
 	for i := range 3 {
 		_ = c.Create(ctx, pod(fmt.Sprint("t", i), "temp", "stay", true))

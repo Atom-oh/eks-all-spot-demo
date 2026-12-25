@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One rollout, watched from outside.
 usage: run.py N|O CASE NUMBER | all
-cases: deploy good canary-bad late-bad kill replace lose       (O, the design of part 1's repository: kill replace)"""
+cases: deploy good canary-bad late-bad kill replace lose reclaim (needs cluster-reclaim.yaml)      (O, the design of part 1's repository: kill replace)"""
 import json, os, re, subprocess, sys, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); os.chdir(HERE)
 os.environ["KUBECONFIG"] = f"{HERE}/.work/kubeconfig"
@@ -66,6 +66,18 @@ def kill(label):
             if "running" in c["state"]: pids.append(sh("docker", "exec", CP, "crictl", "inspect", "-o", "go-template", "--template", "{{.info.pid}}", c["containerID"].split("//")[1]).strip())
     assert pids, f"nothing to kill: {label}"; sh("docker", "exec", CP, "kill", "-9", *pids); return time.time(), len(pids)
 
+APP = lambda: [n for n in items("nodes", "-l", "zonal.lab/pool=app")]
+taken = []
+def give_back(use=True):
+    """Takes the mark away. The node stays closed until the next run (use=False)."""
+    for n in APP(): sh("kubectl", "patch", "node", n["metadata"]["name"], "--type=merge", "-p", json.dumps({"metadata": {"annotations": {"zonal.lab/notice": None, "zonal.lab/counted": None}}} | ({"spec": {"unschedulable": None}} if use else {})))
+def take():
+    """What the controller of part 4 does when the notice of EC2 comes: mark and close the node. Here the fuller one of zone c."""
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); on = [p["spec"].get("nodeName") for p in alive()]; t = time.time()
+    n = max((n["metadata"]["name"] for n in APP() if n["metadata"]["labels"]["topology.kubernetes.io/zone"] == "kind-c"), key=on.count)
+    sh("kubectl", "patch", "node", n, "--type=merge", "-p", json.dumps({"metadata": {"annotations": {"zonal.lab/notice": at}}, "spec": {"unschedulable": True}})); taken[:] = [n]
+    return t
+
 def one(d, case, n):
     print(f"== {d} {case} {n}", flush=True); now = get(KIND[d], "fare")
     if case == "deploy" or not (now and runs("v1") and (d == "O" or now.get("status", {}).get("phase") == "Stable" and now["spec"]["version"] == "v1")): # start from a fresh v1
@@ -83,15 +95,23 @@ def one(d, case, n):
         time.sleep(12)   # the metrics of the first Pods
     elif d == "O": sh("kubectl", "apply", "-f", ".work/old-support.yaml")
     old, new = "v1", NEW.get(case, "v2"); rate(True); time.sleep(20 if case.endswith("bad") else 8)
+    if case == "reclaim":
+        k("delete", "pod", "-l", "app in (zone-rollout,reclaim-policy)"); time.sleep(12)   # fresh Pods: after several SIGKILLs the kubelet waits longer and longer
+        give_back(); deps, pol = Watch("deploy", "-l", "app=fare"), Watch("reclaimpolicy", "fare")
     pods, cr = Watch("pods", "-l", "app=fare"), Watch(KIND[d], "fare"); time.sleep(2); t0 = time.time(); acted = done = None; hit = 0
     if case == "replace": k("replace", "-f", "-", inp=app(d, new))
     else: k("patch", KIND[d], "fare", "--type=merge", "-p", json.dumps({"spec": {"version": new}}))
     def in_b():
         return any(lab(p)["role"] == "main" and lab(p).get("zone-key") == "b" and lab(p)["version"] == new for _, _, p in list(pods.log))
-    limit = t0 + (420 if d == "O" else 300)
+    limit = t0 + (420 if d == "O" else 300); closed = None
     while time.time() < limit:
-        if case in ("kill", "lose") and not acted and in_b():
-            if case == "lose": k("delete", "zonerollout", "fare", "--wait=false"); acted = time.time()
+        if case == "reclaim" and acted and not closed and not any(p["spec"].get("nodeName") == taken[0] and lab(p)["role"] != "canary" for p in items("pods", "-l", "app=fare")):   # here EC2 would take the instance, with a canary that is still on it
+            for p in items("pods", "-l", "app=fare,role=canary"):
+                if p["spec"].get("nodeName") == taken[0]: k("delete", "pod", p["metadata"]["name"], "--grace-period=0", "--force")
+            give_back(False); closed = time.time()
+        if case in ("kill", "lose", "reclaim") and not acted and in_b():
+            if case == "reclaim": acted = take(); time.sleep(6); _, hit = kill("app in (zone-rollout,reclaim-policy)")
+            elif case == "lose": k("delete", "zonerollout", "fare", "--wait=false"); acted = time.time()
             else: acted, hit = kill("app=promoter" if d == "O" else "app=zone-rollout")
         s = (get(KIND[d], "fare") or {}).get("status", {})
         if d == "N" and (s.get("phase") == "Stable" and runs(new) or s.get("phase") == "RolledBack" and runs(old)): done = time.time(); break
@@ -125,6 +145,18 @@ def one(d, case, n):
         share = sum(fail.values()) / sum(sent.values())
         r["pass"] = {"canary-bad": lambda: {"no_zone_ran_it": not set("abc") & set(first), "back_in_180s": bool(done) and done - t0 <= 180 and end == {z: [old] for z in end}},
                      "late-bad": lambda: {"b_and_c_never_ran_it": not set("bc") & set(first), "back_in_240s": bool(done) and done - t0 <= 240 and end == {z: [old] for z in end}}}.get(case, lambda: {"one_zone_at_a_time": order, "all_new": bool(done) and end == {z: [new] for z in end}, "failed_at_most_0.1%": share <= 0.001})()
+    if case == "reclaim":
+        deps.stop(); pol.stop(); made, on, during, turned = {}, [], [], {}
+        for t, e, o in deps.log:
+            if o["metadata"]["name"].endswith("-temp"): made.setdefault(o["metadata"]["name"], set()).add(o["metadata"]["uid"])
+        for t, e, o in pol.log:
+            x = next((c["status"] == "True" for c in o.get("status", {}).get("conditions", []) if c["type"] == "Reclaiming"), None)
+            if x is not None and (not on or on[-1][1] != x): on.append([rel(t), x])
+        for s in steps:
+            for z, v in (s[2] or {}).items():
+                if v == new: turned.setdefault(z, s[0])
+        r |= {"reclaiming": on, "temporary_made": {q: len(v) for q, v in made.items()}, "zone_turned_s": turned}
+        r["pass"] |= {"temporary_made_once": bool(made) and all(len(v) == 1 for v in made.values()), "no_zone_started_during_the_reclaim": any(x for _, x in on) and not any(next((x for a, x in reversed(on) if a <= t), False) for t in turned.values())}; give_back()
     save(d, case, n, r)
 
 def save(d, case, n, r):
