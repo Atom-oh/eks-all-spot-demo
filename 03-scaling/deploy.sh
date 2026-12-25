@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Everything part 3 adds to the lab of scripts/01-infra.sh, 02-tunnel.sh and 03-platform.sh.
-#   deploy.sh image | aurora | servers | search | down
-# "search" expects scripts/07-search.sh up. "down" comes before scripts/99-down.sh and proves that nothing of Aurora is left.
+#   deploy.sh image | aurora | servers | users | search | down
+# "users" comes before scripts/07-search.sh up, "search" after it. "down" comes before scripts/99-down.sh and proves that nothing of Aurora is left.
 cd "$(dirname "$0")"; source ../scripts/lib.sh; lab_env; set -u
 TAG="${SCALING_TAG:-sc1}"; export SCALING_IMAGE="$IMAGE:$TAG"
 CLUSTER="$NAME-aurora"; R=(--region "$AWS_REGION" --output text)
@@ -45,6 +45,17 @@ servers() {
             - {name: GOMAXPROCS, value: \"$p\"}"; done
   for s in by-cpu by-inflight; do server $s cpu scaling "$lim" "$SPREAD_SOFT" "$rounds"; done
 }
+users() {   # what 07-search.sh up would make, and one user more: the probe may look at everything and search only the index "warm"
+  export DOCKER_CONFIG="$WORK/docker"; local a p o d i="$SEARCH_IMAGE"; docker image inspect "$i" >/dev/null 2>&1 || docker build -q --platform linux/arm64 -t "$i" ../search
+  kubectl create ns search --dry-run=client -o yaml | kubectl apply -f -; kubectl get secret opensearch-users -n search >/dev/null 2>&1 && return 0
+  a="$(openssl rand -hex 20)" p="$(openssl rand -hex 20)" o="$(openssl rand -hex 20)" d="$(mktemp -d -p "$WORK")"
+  hash() { P="$1" docker run --rm -e P --entrypoint bash "$i" -c 'plugins/opensearch-security/tools/hash.sh -env P 2>/dev/null | tail -1'; }
+  printf '_meta: {type: internalusers, config_version: 2}\nadmin: {hash: "%s", reserved: true}\napp: {hash: "%s"}\nprobe: {hash: "%s"}\n' "$(hash "$a")" "$(hash "$p")" "$(hash "$o")" >"$d/internal_users.yml"
+  { cat ../search/roles.yml; printf '\nscaling_probe:\n  cluster_permissions: ["cluster:monitor/*"]\n  index_permissions:\n    - {index_patterns: [offers, warm], allowed_actions: ["indices:monitor/*"]}\n    - {index_patterns: [warm], allowed_actions: [read]}\n'; } >"$d/roles.yml"
+  { cat ../search/roles_mapping.yml; printf '\nscaling_probe: {users: [probe]}\n'; } >"$d/roles_mapping.yml"
+  kubectl create secret generic opensearch-users -n search --from-file="$d"; rm -rf "$d"
+  local n v; for n in admin app probe; do case $n in admin) v="$a";; app) v="$p";; probe) v="$o";; esac; printf %s "$v" | kubectl create secret generic "opensearch-$n" -n search --from-file=password=/dev/stdin; done
+}
 search() {
   envsubst '${SCALING_IMAGE}' <manifests/search.yaml | kubectl apply -f -
   kubectl rollout status deploy/probe -n search --timeout=180s
@@ -78,4 +89,4 @@ left() {   # deleting is not deleted: everything has to be really gone
     (( ++n < 20 )) || { log "NOT CLEAN"; return 1; }; sleep 30
   done
 }
-"${1:?image, aurora, servers, search or down}"
+"${1:?image, aurora, servers, users, search or down}"

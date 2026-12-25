@@ -9,9 +9,11 @@
 package main
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"math/rand/v2"
@@ -94,7 +96,7 @@ func (l *ledger) span(from, to int64) []second {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := []second{}
-	for t := max(from, to-7200); t <= to; t++ {
+	for t := from; t <= to; t++ { // span() keeps this short
 		if s := l.secs[t]; s != nil {
 			c := *s // a copy: the maps go on changing while the answer is written
 			c.Codes, c.By, c.Hist = map[string]int64{}, map[string]int64{}, slices.Clone(s.Hist)
@@ -156,7 +158,7 @@ func (d *dial) handler(w http.ResponseWriter, r *http.Request) {
 		RPS     float64 `json:"rps"`
 		Seconds float64 `json:"seconds"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&p); err != nil || !(p.RPS >= 0 && p.RPS <= maxRPS) || !(p.Seconds >= 0 && p.Seconds <= 3600) {
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil || !(p.RPS >= 0 && p.RPS <= maxRPS) || !(p.Seconds >= 0 && p.Seconds <= 3600) {
 		http.Error(w, "rps 0 to 3000, seconds 0 to 3600", 400)
 		return
 	}
@@ -171,21 +173,30 @@ func reply(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// keyed admits only who knows the control key. The API server proxy drops the Authorization header, so it travels in the query.
+// keyed admits only who knows the control key. It travels in the body: the proxy of the API server drops the Authorization header, and
+// addresses end up in logs.
 func keyed(h http.HandlerFunc) http.HandlerFunc {
 	key := os.Getenv("CONTROL_KEY")
 	return func(w http.ResponseWriter, r *http.Request) {
-		if key == "" || subtle.ConstantTimeCompare([]byte(r.URL.Query().Get("key")), []byte(key)) != 1 {
+		var p struct {
+			Key string `json:"key"`
+		}
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<16))
+		if err != nil || json.Unmarshal(b, &p) != nil || key == "" || subtle.ConstantTimeCompare([]byte(p.Key), []byte(key)) != 1 {
 			http.Error(w, "control key", http.StatusForbidden)
 			return
 		}
+		r.Body = io.NopCloser(bytes.NewReader(b))
 		h(w, r)
 	}
 }
+
+// span is the asked time, cut to the two hours that are kept: nobody can make a loop run over all of time.
 func span(r *http.Request) (int64, int64) {
+	now := time.Now().Unix()
 	a, _ := strconv.ParseInt(r.URL.Query().Get("from"), 10, 64)
 	b, _ := strconv.ParseInt(r.URL.Query().Get("to"), 10, 64)
-	return a, b
+	return min(max(a, now-7200), now+1), min(max(b, 0), now+1)
 }
 
 // cpuStat reads cpu.stat of this container (cgroup v2).

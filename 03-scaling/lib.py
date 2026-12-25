@@ -8,10 +8,9 @@ def key(ns):
     if ns not in KEYS: KEYS[ns] = sh("bash", "-c", f"kubectl get secret control -n {ns} -o jsonpath='{{.data.key}}' | base64 -d")
     return KEYS[ns]
 def pod(ns, sel): return next(p["metadata"]["name"] for p in items("pods", "-n", ns, "-l", sel) if ready(p) and not p["metadata"].get("deletionTimestamp"))
-def call(ns, sel, path, body=None, t=60, control=False):
-    if body is not None or control: path += ("&" if "?" in path else "?") + "key=" + key(ns)
+def call(ns, sel, path, body=None, t=60):
     u = f"/api/v1/namespaces/{ns}/pods/{pod(ns, sel)}:9100/proxy{path}"; a = ("create", "--raw", u, "-f", "-") if body is not None else ("get", "--raw", u)
-    return json.loads(sh("kubectl", f"--request-timeout={t}s", *a, inp=json.dumps(body) if body is not None else None, t=t + 5))
+    return json.loads(sh("kubectl", f"--request-timeout={t}s", *a, inp=json.dumps(body | {"key": key(ns)}) if body is not None else None, t=t + 5))
 def rate(app, rps, seconds): return call("scaling", f"app={app}", "/rate", {"rps": rps, "seconds": seconds})
 def result(app, a, b): return call("scaling", f"app={app}", f"/result?from={int(a)}&to={int(b)}")
 def both(f, xs):

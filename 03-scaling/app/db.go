@@ -166,7 +166,7 @@ func readerLoad() error {
 			out[k] = l.span(a, b)
 		}
 		mu.Lock()
-		for t := max(a, b-7200); t <= b; t++ {
+		for t := a; t <= b; t++ {
 			if v := names[t]; v != nil {
 				dns[t] = v
 			}

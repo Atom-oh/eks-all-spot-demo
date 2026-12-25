@@ -9,9 +9,9 @@ NS, TYPE = "search", "r6g.large"; CASES = ["default", "noars", "warm"]; ZONES = 
 def put(index, s): ask(f"/{index}/_settings", "PUT", {"index": s})
 def cluster(s): ask("/_cluster/settings", "PUT", {"persistent": s})
 def rows(index="offers"): return ask(f"/_cat/shards/{index}?format=json&h=shard,prirep,state,node")
-def send(rps, writes=200): both(lambda z: call(NS, f"app=load,client-zone={z}", "/plan", {"segments": [{"at": time.time(), "rps": rps / 3}] if rps else [], "writes": writes / 3, "key": key(NS)}), ZONES)
+def send(rps, writes=200): both(lambda z: call(NS, f"app=load,client-zone={z}", "/plan", {"segments": [{"at": time.time(), "rps": rps / 3}] if rps else [], "writes": writes / 3}), ZONES)
 def fetch(a, b): return both(lambda z: call(NS, f"app=load,client-zone={z}", f"/result?from={int(a)}&to={int(b)}", t=90), ZONES)
-def probe(path, body=None, t=60, control=False): return call(NS, "app=load,client-zone=probe", path, body, t, control)
+def probe(path, body, t=60): return call(NS, "app=load,client-zone=probe", path, body, t)
 def pause(n):   # replicas per zone, by hand; None gives the Deployments back to KEDA
     for z in ZONES: k("annotate", "scaledobject", f"search-{z}", "-n", NS, "--overwrite", f"autoscaling.keda.sh/paused-replicas={n}" if n is not None else "autoscaling.keda.sh/paused-replicas-")
 def fixed():
@@ -83,7 +83,7 @@ def warm_up(w, old, t0):
     a = time.time(); r = probe("/warm", {"nodes": new, "seconds": 30}, 60); b = time.time(); put("offers", {"routing.allocation.include._name": None, "number_of_search_replicas": 6}); return {"from_s": rel(a, t0), "to_s": rel(b, t0), "queries": sum(x["sent"] for x in r), "failed": sum(x["failed"] for x in r), "first_ms": sorted(x["first_ms"] for x in r), "last_ms": sorted(x["last_ms"] for x in r)}
 def run(case, rep, low, high):
     n = f"search-{case}-{rep}"; pause(1); cluster({"cluster.routing.use_adaptive_replica_selection": False if case == "noars" else None}); put("offers", {"routing.allocation.include._name": None} | ({"auto_expand_search_replicas": "false", "number_of_search_replicas": 3} if case == "warm" else {"auto_expand_search_replicas": "0-all"}))
-    settle(1); both(lambda z: call(NS, f"app=load,client-zone={z}", "/run", {"id": f"{int(time.time())}", "key": key(NS)}), ZONES); old = {p["metadata"]["name"] for p in alive(NS, "app=opensearch,role=search")}
+    settle(1); both(lambda z: call(NS, f"app=load,client-zone={z}", "/run", {"id": f"{int(time.time())}"}), ZONES); old = {p["metadata"]["name"] for p in alive(NS, "app=opensearch,role=search")}
     if case == "warm": put("offers", {"routing.allocation.include._name": ",".join(["data-*", *sorted(old)])})   # or OpenSearch moves copies to a new node before it is warm
     w, nd, th = Pods(NS, "app=opensearch,role=search"), Nodes("search"), Throttle(); probe("/start", {}); send(low)
     for x in (w, nd, th): x.start()
@@ -101,7 +101,7 @@ def run(case, rep, low, high):
             time.sleep(3)
         time.sleep(30)
     finally: t2 = int(time.time()); send(0, 0); probe("/stop", {}); w.on = nd.on = th.on = False
-    logs(n, w); time.sleep(3); keep(n, {"case": case, "rep": rep, "low": low, "high": high, "start": ts, "t0": t0, "t1": t1, "t2": t2, "done": done, "warm": warmed, "old": sorted(old), "want": w.want, "pods": w.pods, "nodes": nd.nodes, "cpu": th.got, "load": fetch(ts, t2), "probe": probe("/dump", None, 170, True)})
+    logs(n, w); time.sleep(3); keep(n, {"case": case, "rep": rep, "low": low, "high": high, "start": ts, "t0": t0, "t1": t1, "t2": t2, "done": done, "warm": warmed, "old": sorted(old), "want": w.want, "pods": w.pods, "nodes": nd.nodes, "cpu": th.got, "load": fetch(ts, t2), "probe": probe("/dump", {}, 170)})
     a = answers(fetch(t0, t1), t0, t1); log(n, "growing", a["fail_pct"], a["codes"], a["p99_ms"], "shrinking", answers(fetch(t1, t2), t1, t2)["codes"])
 def logs(n, w):
     for p in w.pods:

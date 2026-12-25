@@ -41,7 +41,7 @@ func probe() error {
 		if err != nil {
 			return nil, err
 		}
-		r.SetBasicAuth("admin", os.Getenv("ADMIN_PASSWORD"))
+		r.SetBasicAuth("probe", os.Getenv("PROBE_PASSWORD"))
 		r.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(r)
 		if err != nil {
@@ -108,7 +108,7 @@ func probe() error {
 		mu.Unlock()
 		reply(w, true)
 	}))
-	ops.HandleFunc("GET /dump", keyed(func(w http.ResponseWriter, _ *http.Request) {
+	ops.HandleFunc("POST /dump", keyed(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		out := slices.Clone(kept)
 		mu.Unlock()
@@ -121,7 +121,7 @@ func probe() error {
 			Nodes   []string `json:"nodes"`
 			Seconds int      `json:"seconds"`
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&p); err != nil || len(p.Nodes) == 0 || len(p.Nodes) > 6 || p.Seconds < 1 || p.Seconds > 60 || slices.ContainsFunc(p.Nodes, func(n string) bool { return !nodeName.MatchString(n) }) {
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil || len(p.Nodes) == 0 || len(p.Nodes) > 6 || p.Seconds < 1 || p.Seconds > 60 || slices.ContainsFunc(p.Nodes, func(n string) bool { return !nodeName.MatchString(n) }) {
 			http.Error(w, "nodes and seconds", 400)
 			return
 		}

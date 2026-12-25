@@ -51,20 +51,20 @@ func TestDialNeedsKeyAndEnds(t *testing.T) {
 	t.Setenv("CONTROL_KEY", "k")
 	d := &dial{}
 	h := keyed(d.handler)
-	post := func(q, body string) int {
+	post := func(body string) int {
 		w := httptest.NewRecorder()
-		h(w, httptest.NewRequest("POST", "/rate"+q, strings.NewReader(body)))
+		h(w, httptest.NewRequest("POST", "/rate", strings.NewReader(body)))
 		return w.Code
 	}
-	if post("", `{"rps":5,"seconds":10}`) != http.StatusForbidden || d.get() != 0 {
+	if post(`{"rps":5,"seconds":10}`) != http.StatusForbidden || d.get() != 0 {
 		t.Fatal("no key")
 	}
-	for _, b := range []string{`{"rps":-1,"seconds":1}`, `{"rps":9000,"seconds":1}`, `{"rps":1,"seconds":99999}`, `x`} {
-		if post("?key=k", b) != 400 {
+	for _, b := range []string{`{"key":"k","rps":-1,"seconds":1}`, `{"key":"k","rps":9000,"seconds":1}`, `{"key":"k","rps":1,"seconds":99999}`} {
+		if post(b) != 400 {
 			t.Fatal(b)
 		}
 	}
-	if post("?key=k", `{"rps":5,"seconds":0.05}`) != 200 || d.get() != 5 {
+	if post(`{"key":"k","rps":5,"seconds":0.05}`) != 200 || d.get() != 5 {
 		t.Fatal("rate not set")
 	}
 	time.Sleep(60 * time.Millisecond)
@@ -76,9 +76,17 @@ func TestDialNeedsKeyAndEnds(t *testing.T) {
 func TestEmptyKeyAdmitsNobody(t *testing.T) {
 	t.Setenv("CONTROL_KEY", "")
 	w := httptest.NewRecorder()
-	keyed(func(http.ResponseWriter, *http.Request) { t.Fatal("admitted") })(w, httptest.NewRequest("POST", "/?key=", nil))
+	keyed(func(http.ResponseWriter, *http.Request) { t.Fatal("admitted") })(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"key":""}`)))
 	if w.Code != http.StatusForbidden {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestSpanIsShort(t *testing.T) {
+	for _, q := range []string{"from=-9223372036854775808&to=9223372036854775807", "from=0&to=-9223372036854775808", "from=x&to=y"} {
+		if a, b := span(httptest.NewRequest("GET", "/result?"+q, nil)); b-a > 7202 {
+			t.Fatal(q, a, b)
+		}
 	}
 }
 

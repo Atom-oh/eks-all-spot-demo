@@ -16,7 +16,7 @@ spec:
           image: ${SCALING_IMAGE}
           args: [probe]
           env:
-            - {name: ADMIN_PASSWORD, valueFrom: {secretKeyRef: {name: opensearch-admin, key: password}}}
+            - {name: PROBE_PASSWORD, valueFrom: {secretKeyRef: {name: opensearch-probe, key: password}}}   # may look, and search the index "warm" only
             - {name: CONTROL_KEY, valueFrom: {secretKeyRef: {name: control, key: key}}}
           ports: [{name: control, containerPort: 9100}]
           readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2}
