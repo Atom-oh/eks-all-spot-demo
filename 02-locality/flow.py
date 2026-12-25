@@ -12,11 +12,13 @@ def kind(a, b, sp, dp):
     if 53 in (sp, dp): return "dns"
     if any(x and x[1] in ("prometheus", "usage") for x in (a, b)): return "metrics scrape"
     return "other"
-def share(start, end, a, b):
-    """Part of [start, end] inside [a, b). Both ends of a record are whole seconds that belong to it."""
+def share(start, end, a, b, stop=float("inf")):
+    """Part of [start, end] inside [a, b). Both ends of a record are whole seconds that belong to it. The load ends at
+    "stop", but idle connections keep the last record open for up to 30 seconds more: that time carried nothing."""
+    end = max(start, min(end, int(stop)))
     return max(0, min(end + 1, b) - max(start, a)) / (end + 1 - start)
 def add(lines, runs, zone_of):
-    """runs: name -> {"from", "to", "addr", "n": counters}. zone_of: address -> zone by subnet, None outside."""
+    """runs: name -> {"from", "to", "stop", "addr", "n": counters}. zone_of: address -> zone by subnet, None outside."""
     bad = 0
     for l in lines:
         f = l.split()
@@ -26,7 +28,7 @@ def add(lines, runs, zone_of):
         s, d = f[0], f[1]; zs, zd = zone_of(s), zone_of(d)
         if not zs or not zd: continue
         for r in runs.values():
-            p = share(int(f[5]), int(f[6]), r["from"], r["to"])
+            p = share(int(f[5]), int(f[6]), r["from"], r["to"], r["stop"])
             if p:
                 a, b = r["addr"].get(s), r["addr"].get(d); k = kind(a, b, int(f[2]), int(f[3])); w = "same_zone" if zs == zd else "other_zone"
                 r["n"][k, w] += p * int(f[4])
@@ -43,7 +45,7 @@ def main():
         return cache[x]
     os.makedirs(f"{W}/logs", exist_ok=True); subprocess.run(["aws", "s3", "sync", "--only-show-errors", "--region", E["AWS_REGION"], f"s3://{tf('output', '-raw', 'bucket')}", f"{W}/logs"], check=True)
     names = sys.argv[1:] or [os.path.basename(f)[:-5] for f in glob.glob(f"{H}/results/*.json") if re.match(r"(even|skew)-", os.path.basename(f))]
-    runs = {n: json.load(open(f"{W}/{n}.json")) | {"n": collections.Counter()} for n in names}; bad = 0
+    runs = {n: (lambda r: {"stop": r["to"] + 4} | r | {"n": collections.Counter()})(json.load(open(f"{W}/{n}.json"))) for n in names}; bad = 0
     for f in glob.glob(f"{W}/logs/**/*.gz", recursive=True): bad += add(gzip.open(f, "rt"), runs, zone_of)
     for n, r in sorted(runs.items()):
         p = f"{H}/results/{n}.json"; o = json.load(open(p)); o["flow_bytes"] = table(r["n"]); o["flow_vs_body_pct"] = {q: round(100 * r["n"][q, "response"] / o[q]["body_bytes"], 1) for q in ("mesh", "plain")}; json.dump(o, open(p, "w"), separators=(",", ":"))

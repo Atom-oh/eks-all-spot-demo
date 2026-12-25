@@ -84,7 +84,7 @@ def measure(kind, cond, rep):
     while time.time() < t0 + SPAN + 3:
         if kind == "skew": ready_at.append([round(time.time() - t0), pods_ready()]); addr |= addresses()
         time.sleep(min(10, max(0.1, t0 + SPAN + 3 - time.time())))
-    r = c.result(t0, t0 + SPAN); c.rate(dict.fromkeys("abc", 0)); json.dump({"from": t0, "to": t0 + SPAN, "addr": addr | addresses()}, open(f"{PRIVATE}/{name}.json", "w"))
+    r = c.result(t0, t0 + SPAN); stop = time.time(); c.rate(dict.fromkeys("abc", 0)); json.dump({"from": t0, "to": t0 + SPAN, "stop": stop, "addr": addr | addresses()}, open(f"{PRIVATE}/{name}.json", "w"))
     part = lambda ns, a=0, b=SPAN, zs="abc": numbers({z: [s for s in r[ns, z] if t0 + a <= s["t"] < t0 + b] for z in zs})
     out = {"kind": kind, "cond": cond, "rep": rep, "utc": time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(t0)), "span_s": SPAN, "applied": applied(), "warm_up": {ns: v["same_zone_pct"] for ns, v in warm.items()}, "istiod": con}
     for ns in NS: out[ns] = part(ns) | {"by_client": {z: part(ns, zs=z) for z in "abc"}}
