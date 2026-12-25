@@ -1,0 +1,58 @@
+# The controller of ReclaimPolicy. Two replicas, one leader, on nodes that are not Spot.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: reclaim-policy, namespace: fare}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: reclaim-policy}
+rules:
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch, patch]}
+  - {apiGroups: [karpenter.sh], resources: [nodepools], resourceNames: [app], verbs: [get, update]}
+  - {apiGroups: [karpenter.sh], resources: [nodeclaims], verbs: [delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: reclaim-policy}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: reclaim-policy}
+subjects: [{kind: ServiceAccount, name: reclaim-policy, namespace: fare}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: reclaim-policy, namespace: fare}
+rules:
+  - {apiGroups: [demo.lab], resources: [reclaimpolicies], verbs: [get, list, watch, update]}
+  - {apiGroups: [demo.lab], resources: [reclaimpolicies/status, reclaimpolicies/finalizers], verbs: [update]}
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, delete]}
+  - {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, list, watch, create, update, delete]}
+  - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get, list, watch, update]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, create, update]}
+  - {apiGroups: ["", events.k8s.io], resources: [events], verbs: [create, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: reclaim-policy, namespace: fare}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: reclaim-policy}
+subjects: [{kind: ServiceAccount, name: reclaim-policy, namespace: fare}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: reclaim-policy, namespace: fare}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: reclaim-policy}}
+  template:
+    metadata: {labels: {app: reclaim-policy}}
+    spec:
+      serviceAccountName: reclaim-policy
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: controller
+          image: ${CONTROLLER_IMAGE}
+          env:
+            - {name: NAMESPACE, value: fare}
+            - {name: QUEUE_URL, value: "${GUARD_QUEUE_URL}"}
+          readinessProbe: {httpGet: {path: /readyz, port: 8081}, periodSeconds: 2}
+          resources: {requests: {cpu: 100m, memory: 96Mi}, limits: {memory: 256Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}

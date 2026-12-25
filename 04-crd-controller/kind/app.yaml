@@ -1,0 +1,70 @@
+# The query service of part 1 in one zone, small: 9 Pods, each good for 100 requests a second.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: query-a, namespace: fare, labels: {app: fare, svc: query}}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: fare, svc: query, zone-key: a, role: main}}
+  template:
+    metadata: {labels: {app: fare, svc: query, zone-key: a, role: main}}
+    spec: &pod
+      terminationGracePeriodSeconds: 75
+      nodeSelector: {zonal.lab/pool: app}
+      containers:
+        - name: app
+          image: spot-app:part1
+          args: [web]
+          env: [{name: VERSION, value: v1}, {name: METRIC, value: fare}, {name: DRAIN, value: 55s}]
+          ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+          lifecycle: {preStop: {sleep: {seconds: 10}}}
+          resources: {requests: {cpu: 50m, memory: 32Mi, demo.lab/slot: "1"}, limits: {demo.lab/slot: "1"}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: query, namespace: fare}
+spec: {selector: {app: fare, svc: query}, ports: [{port: 80, targetPort: 8080}]}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: query-a, namespace: fare}
+spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: query, zone-key: a, role: main}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: load, namespace: fare}
+spec:
+  selector: {matchLabels: {app: load}}
+  template:
+    metadata: {labels: {app: load}}
+    spec:
+      nodeSelector: {zonal.lab/pool: system}
+      containers: [{name: load, image: "spot-app:part1", args: [load], env: [{name: TARGET, value: "http://query/"}], readinessProbe: {httpGet: {path: /readyz, port: 9100}}}]
+---
+# An SQS endpoint. The controllers use the same queue code as on AWS.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: sqs, namespace: fare}
+spec:
+  selector: {matchLabels: {app: sqs}}
+  template:
+    metadata: {labels: {app: sqs}}
+    spec:
+      nodeSelector: {zonal.lab/pool: system}
+      containers: [{name: moto, image: "motoserver/moto:5.1.22", ports: [{containerPort: 5000}], readinessProbe: {tcpSocket: {port: 5000}}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: sqs, namespace: fare}
+spec: {selector: {app: sqs}, ports: [{port: 5000}]}
+---
+# Karpenter itself is not here, only the object whose disruption budget both controllers hold.
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata: {name: app}
+spec:
+  disruption: {consolidationPolicy: WhenEmptyOrUnderutilized, consolidateAfter: 1m, budgets: [{nodes: 10%}]}
+  template:
+    spec:
+      nodeClassRef: {group: karpenter.k8s.aws, kind: EC2NodeClass, name: app}
+      requirements: [{key: karpenter.sh/capacity-type, operator: In, values: [spot, on-demand]}]

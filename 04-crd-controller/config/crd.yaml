@@ -1,0 +1,257 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: reclaimpolicies.demo.lab
+spec:
+  group: demo.lab
+  names:
+    kind: ReclaimPolicy
+    listKind: ReclaimPolicyList
+    plural: reclaimpolicies
+    shortNames:
+    - rp
+    singular: reclaimpolicy
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .status.conditions[?(@.type=="Reclaiming")].status
+      name: Active
+      type: string
+    - jsonPath: .status.nodes[*].name
+      name: Nodes
+      type: string
+    - jsonPath: .status.workloads[*].displacedCount
+      name: Displaced
+      type: string
+    - jsonPath: .status.workloads[*].moved
+      name: Moved
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: ReclaimPolicy says how the Pods of some Deployments leave a Spot
+          node that is about to be taken away.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              nodePool:
+                description: Karpenter NodePool whose nodes this policy looks at.
+                minLength: 1
+                type: string
+                x-kubernetes-validations:
+                - message: nodePool cannot be changed, create another policy
+                  rule: self == oldSelf
+              preStopSeconds:
+                default: 10
+                description: How long a Pod keeps serving after its termination has
+                  started.
+                format: int32
+                minimum: 0
+                type: integer
+              temporaryPodsPrefer:
+                default:
+                - on-demand
+                description: Capacity types that temporary Pods prefer.
+                items:
+                  enum:
+                  - spot
+                  - on-demand
+                  type: string
+                maxItems: 2
+                type: array
+              workloads:
+                items:
+                  properties:
+                    deployment:
+                      description: |-
+                        Deployment in the namespace of the policy. A PodDisruptionBudget of the same name must exist, and the selector of the
+                        Deployment must contain "role: main".
+                      maxLength: 58
+                      minLength: 1
+                      type: string
+                    longestRequestSeconds:
+                      description: The longest request. The last moment to move a
+                        Pod follows from it.
+                      format: int32
+                      minimum: 0
+                      type: integer
+                  required:
+                  - deployment
+                  - longestRequestSeconds
+                  type: object
+                maxItems: 20
+                minItems: 1
+                type: array
+                x-kubernetes-list-map-keys:
+                - deployment
+                x-kubernetes-list-type: map
+            required:
+            - nodePool
+            - workloads
+            type: object
+            x-kubernetes-validations:
+            - message: preStopSeconds + longestRequestSeconds + 5 must stay below
+                the 120 seconds that a Spot notice gives
+              rule: self.workloads.all(w, w.longestRequestSeconds + self.preStopSeconds
+                + 5 < 120)
+          status:
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              nodes:
+                description: Nodes with a notice right now.
+                items:
+                  properties:
+                    name:
+                      type: string
+                    noticeTime:
+                      description: When EC2 gave the notice. Empty when the instance
+                        went away without one.
+                      format: date-time
+                      type: string
+                  required:
+                  - name
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              observedGeneration:
+                description: The spec that this status belongs to.
+                format: int64
+                type: integer
+              workloads:
+                items:
+                  properties:
+                    deployment:
+                      type: string
+                    displaced:
+                      description: |-
+                        The Pods this incident takes away. Written BEFORE anything is done about them, and kept until the workload is whole
+                        again. Everything else is worked out from this list and the Pods that exist.
+                      items:
+                        properties:
+                          name:
+                            type: string
+                          node:
+                            type: string
+                          uid:
+                            description: |-
+                              UID is a type that holds unique ID values, including UUIDs.  Because we
+                              don't ONLY use UUIDs, this is an alias to string.  Being a type captures
+                              intent and helps make sure that UIDs and names do not get conflated.
+                            type: string
+                        required:
+                        - name
+                        - node
+                        - uid
+                        type: object
+                      type: array
+                      x-kubernetes-list-map-keys:
+                      - uid
+                      x-kubernetes-list-type: map
+                    displacedCount:
+                      description: For people. The controller never reads the two
+                        numbers below.
+                      format: int32
+                      type: integer
+                    moved:
+                      format: int32
+                      type: integer
+                  required:
+                  - deployment
+                  - displacedCount
+                  - moved
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - deployment
+                x-kubernetes-list-type: map
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

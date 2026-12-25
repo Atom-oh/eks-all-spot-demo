@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: guard, namespace: fare}
+---
+# What part 1 keeps standing for its controller. ReclaimPolicy makes this Deployment itself, and only when it is needed.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: query-a-temp, namespace: fare, labels: {app: fare, svc: query}}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: fare, svc: query, zone-key: a, role: temp}}
+  template:
+    metadata: {labels: {app: fare, svc: query, zone-key: a, role: temp}}
+    spec:
+      terminationGracePeriodSeconds: 75
+      nodeSelector: {zonal.lab/pool: app}
+      affinity: {nodeAffinity: {preferredDuringSchedulingIgnoredDuringExecution: [{weight: 100, preference: {matchExpressions: [{key: karpenter.sh/capacity-type, operator: In, values: [on-demand]}]}}]}}
+      containers:
+        - name: app
+          image: spot-app:part1
+          args: [web]
+          env: [{name: VERSION, value: v1}, {name: METRIC, value: fare}, {name: DRAIN, value: 55s}]
+          ports: [{name: http, containerPort: 8080}, {name: metrics, containerPort: 9100}]
+          readinessProbe: {httpGet: {path: /readyz, port: 9100}, periodSeconds: 2, failureThreshold: 2}
+          lifecycle: {preStop: {sleep: {seconds: 10}}}
+          resources: {requests: {cpu: 50m, memory: 32Mi, demo.lab/slot: "1"}, limits: {demo.lab/slot: "1"}}

@@ -1,0 +1,9 @@
+apiVersion: demo.lab/v1alpha1
+kind: ReclaimPolicy
+metadata: {name: fare, namespace: fare}
+spec:
+  nodePool: app                 # Karpenter NodePool "app"의 노드만 본다
+  preStopSeconds: 10
+  temporaryPodsPrefer: [on-demand]
+  workloads:
+    - {deployment: query-a, longestRequestSeconds: 50}

@@ -1,0 +1,10 @@
+# One zone is enough here: the question is what the controller remembers, not where the Pods are. Four nodes, because every
+# kind node takes about 20 of the 128 inotify instances that Linux gives a user by default.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - {role: control-plane, labels: {zonal.lab/pool: system}}
+  # the application nodes; run.py sets how many Pods ("slots") each of them takes
+  - {role: worker, labels: {zonal.lab/pool: app, karpenter.sh/nodepool: app, karpenter.sh/capacity-type: spot, lab: victim}}
+  - {role: worker, labels: {zonal.lab/pool: app, karpenter.sh/nodepool: app, karpenter.sh/capacity-type: on-demand, lab: stay}}
+  - {role: worker, labels: {zonal.lab/pool: app, karpenter.sh/nodepool: app, karpenter.sh/capacity-type: on-demand, lab: late}}
