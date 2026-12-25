@@ -34,7 +34,7 @@ import (
 const (
 	noticeAt  = "zonal.lab/notice" // on a node: when the Spot notice was issued, or "gone"
 	gone      = "gone"
-	savedSpec = "demo.lab/before-reclaim" // on a budget or NodePool: what to put back
+	savedSpec = "demo.lab/before-reclaim" // on a NodePool: what to put back
 	giveBack  = "demo.lab/give-back"      // finalizer: the policy may go only after what it borrowed is back
 	poolLabel = "karpenter.sh/nodepool"
 	capacity  = "karpenter.sh/capacity-type"
@@ -269,7 +269,7 @@ func (r *reclaimer) act(ctx context.Context, p *api.ReclaimPolicy, v *view) (tim
 	if err := r.temporary(ctx, p, v.main, temp); err != nil {
 		return 0, err
 	}
-	allowed, err := r.budget(ctx, v.main, floor)
+	allowed, err := r.budget(ctx, p, v, floor)
 	if err != nil {
 		return 0, err
 	}
@@ -347,42 +347,40 @@ func (r *reclaimer) temporary(ctx context.Context, p *api.ReclaimPolicy, main *a
 	return r.Create(ctx, d)
 }
 
-// budget switches a PodDisruptionBudget between its normal form and "main and temporary Pods together, at least floor".
-// The normal form is kept on the object itself, in the same write that changes it. The
-// answer is how many evictions it allows now, zero while its status is behind.
-func (r *reclaimer) budget(ctx context.Context, main *appsv1.Deployment, floor int) (int, error) {
-	b := &policyv1.PodDisruptionBudget{}
-	if err := r.Get(ctx, client.ObjectKeyFromObject(main), b); err != nil {
-		return 0, err
-	}
-	was := b.Spec.DeepCopy()
-	saved := b.Annotations[savedSpec]
-	if floor < 0 {
-		if saved == "" {
-			return 0, nil
-		}
-		b.Spec = policyv1.PodDisruptionBudgetSpec{}
-		if err := json.Unmarshal([]byte(saved), &b.Spec); err != nil {
-			return 0, err
-		}
-		delete(b.Annotations, savedSpec)
-	} else {
-		if saved == "" {
-			j, _ := json.Marshal(b.Spec)
-			metav1.SetMetaDataAnnotation(&b.ObjectMeta, savedSpec, string(j))
-		}
-		sel := maps.Clone(main.Spec.Selector.MatchLabels)
+// budget keeps the PodDisruptionBudget of a workload in one of two forms: the normal one from the policy, or "main and
+// temporary Pods together, at least floor". Both follow from the policy and the plan, so nothing has to be saved. The answer
+// is how many evictions it allows now, zero while its status is behind.
+func (r *reclaimer) budget(ctx context.Context, p *api.ReclaimPolicy, v *view, floor int) (int, error) {
+	sel := maps.Clone(v.main.Spec.Selector.MatchLabels)
+	want := policyv1.PodDisruptionBudgetSpec{MaxUnavailable: v.spec.MaxUnavailable, Selector: &metav1.LabelSelector{MatchLabels: sel}}
+	if floor >= 0 {
 		delete(sel, "role")
 		m := intstr.FromInt32(int32(floor))
-		b.Spec.Selector, b.Spec.MaxUnavailable, b.Spec.MinAvailable = &metav1.LabelSelector{MatchLabels: sel}, nil, &m
+		want.MaxUnavailable, want.MinAvailable = nil, &m
 	}
-	if equality.Semantic.DeepEqual(was, &b.Spec) && (floor < 0) == (saved == "") {
-		if b.Status.ObservedGeneration < b.Generation {
-			return 0, nil
+	b := &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Namespace: v.main.Namespace, Name: v.main.Name}}
+	err := r.Get(ctx, client.ObjectKeyFromObject(b), b)
+	if apierrors.IsNotFound(err) {
+		b.Spec = want
+		if err := controllerutil.SetControllerReference(p, b, r.Scheme()); err != nil {
+			return 0, err
 		}
-		return int(b.Status.DisruptionsAllowed), nil
+		return 0, r.Create(ctx, b)
 	}
-	return 0, r.Update(ctx, b)
+	if err != nil {
+		return 0, err
+	}
+	if !metav1.IsControlledBy(b, p) {
+		return 0, fmt.Errorf("budget %s exists and does not belong to this policy", b.Name)
+	}
+	if !equality.Semantic.DeepEqual(b.Spec, want) {
+		b.Spec = want
+		return 0, r.Update(ctx, b)
+	}
+	if b.Status.ObservedGeneration < b.Generation {
+		return 0, nil
+	}
+	return int(b.Status.DisruptionsAllowed), nil
 }
 
 // holdPool stops voluntary disruption of the application nodes while Spot nodes are being taken away.

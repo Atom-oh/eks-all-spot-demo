@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 // ReclaimPolicy says how the Pods of some Deployments leave a Spot node that is about to be taken away.
@@ -55,14 +56,17 @@ type ReclaimPolicySpec struct {
 type CapacityType string
 
 type Workload struct {
-	// Deployment in the namespace of the policy. A PodDisruptionBudget of the same name must exist, and the selector of the
-	// Deployment must contain "role: main".
+	// Deployment in the namespace of the policy. Its selector must contain "role: main".
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=58
 	Deployment string `json:"deployment"`
 	// The longest request. The last moment to move a Pod follows from it.
 	// +kubebuilder:validation:Minimum=0
 	LongestRequestSeconds int32 `json:"longestRequestSeconds"`
+	// How many Pods may be away at once when there is no reclaim. The controller makes and owns the PodDisruptionBudget.
+	// +kubebuilder:default="25%"
+	// +kubebuilder:validation:XIntOrString
+	MaxUnavailable *intstr.IntOrString `json:"maxUnavailable,omitempty"`
 }
 
 type ReclaimPolicyStatus struct {

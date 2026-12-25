@@ -66,8 +66,7 @@ func TestEveryStepWithANewProcess(t *testing.T) {
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "spot", Labels: map[string]string{poolLabel: "app"}, Annotations: map[string]string{noticeAt: time.Now().UTC().Format(time.RFC3339)}}},
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "stay", Labels: map[string]string{poolLabel: "app"}}},
 		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Namespace: "fare", Name: "web"}, Spec: appsv1.DeploymentSpec{Replicas: &size, Selector: &metav1.LabelSelector{MatchLabels: labels}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}}}},
-		&policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Namespace: "fare", Name: "web"}, Spec: policyv1.PodDisruptionBudgetSpec{MaxUnavailable: &quarter, Selector: &metav1.LabelSelector{MatchLabels: labels}}},
-		&api.ReclaimPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "fare", Name: "p", UID: "policy"}, Spec: api.ReclaimPolicySpec{NodePool: "app", PreStopSeconds: 10, TemporaryPodsPrefer: []api.CapacityType{"on-demand"}, Workloads: []api.Workload{{Deployment: "web", LongestRequestSeconds: 50}}}},
+		&api.ReclaimPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "fare", Name: "p", UID: "policy"}, Spec: api.ReclaimPolicySpec{NodePool: "app", PreStopSeconds: 10, TemporaryPodsPrefer: []api.CapacityType{"on-demand"}, Workloads: []api.Workload{{Deployment: "web", LongestRequestSeconds: 50, MaxUnavailable: &quarter}}}},
 	}
 	for i := range 9 {
 		objs = append(objs, pod(fmt.Sprint("m", i), "main", map[bool]string{true: "spot", false: "stay"}[i < 6], true))
@@ -79,7 +78,7 @@ func TestEveryStepWithANewProcess(t *testing.T) {
 		b := &policyv1.PodDisruptionBudget{} // stands in for the disruption controller
 		_ = c.Get(ctx, client.ObjectKey{Namespace: "fare", Name: "web"}, b)
 		b.Status.ObservedGeneration, b.Status.DisruptionsAllowed = b.Generation, 9
-		_ = c.Status().Update(ctx, b)
+		_ = c.Status().Update(ctx, b) // fails before the budget exists
 		if _, err := (&reclaimer{Client: c}).Reconcile(ctx, ctrl.Request{NamespacedName: key}); err != nil {
 			t.Fatal(err)
 		}

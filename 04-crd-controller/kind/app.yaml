@@ -25,11 +25,6 @@ kind: Service
 metadata: {name: query, namespace: fare}
 spec: {selector: {app: fare, svc: query}, ports: [{port: 80, targetPort: 8080}]}
 ---
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata: {name: query-a, namespace: fare}
-spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: query, zone-key: a, role: main}}}
----
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: load, namespace: fare}

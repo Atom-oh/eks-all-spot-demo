@@ -86,9 +86,8 @@ spec:
                 items:
                   properties:
                     deployment:
-                      description: |-
-                        Deployment in the namespace of the policy. A PodDisruptionBudget of the same name must exist, and the selector of the
-                        Deployment must contain "role: main".
+                      description: 'Deployment in the namespace of the policy. Its
+                        selector must contain "role: main".'
                       maxLength: 58
                       minLength: 1
                       type: string
@@ -98,6 +97,14 @@ spec:
                       format: int32
                       minimum: 0
                       type: integer
+                    maxUnavailable:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      default: 25%
+                      description: How many Pods may be away at once when there is
+                        no reclaim. The controller makes and owns the PodDisruptionBudget.
+                      x-kubernetes-int-or-string: true
                   required:
                   - deployment
                   - longestRequestSeconds

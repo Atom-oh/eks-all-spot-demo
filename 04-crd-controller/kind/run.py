@@ -61,7 +61,7 @@ def reset(ctl):
     wait(lambda: not [p for p in items("pods", "-l", "app=fare")], 40, "old Pods to go")
     k("scale", "deploy", "query-a", "--replicas=9")
     wait(lambda: sum(ok(p) for p in items("pods", "-l", "app=fare,role=main")) == 9, 60, "9 ready Pods")
-    BASE.update(pdb=get("pdb", "query-a")["spec"], pool=json.loads(sh("kubectl", "get", "nodepool", "app", "-o", "json"))["spec"]["disruption"]["budgets"])
+    BASE.update(pool=json.loads(sh("kubectl", "get", "nodepool", "app", "-o", "json"))["spec"]["disruption"]["budgets"])
 
 def controller(ctl, case, queue):
     env = [f"QUEUE_URL=http://sqs:5000/123456789012/{queue}", "AWS_ENDPOINT_URL=http://sqs:5000", "AWS_ACCESS_KEY_ID=x", "AWS_SECRET_ACCESS_KEY=x", "AWS_REGION=ap-northeast-2"]
@@ -90,7 +90,8 @@ def one(ctl, case, n):
     try:
         time.sleep(1); url = json.loads(wait(lambda: sh("aws", "sqs", "create-queue", "--queue-name", queue, env=AWS, check=False), 15, "the queue"))["QueueUrl"]
         name = controller(ctl, case, queue)
-        if case != "late-start": start(name)
+        start(name); BASE["pdb"] = wait(lambda: get("pdb", "query-a"), 20, "the budget")["spec"]
+        if case == "late-start": k("scale", "deploy", name, "--replicas=0"); wait(lambda: not items("pods", "-l", f"app={name}"), 30, "the controllers to stop")
         return measure(ctl, case, n, name, url)
     finally: pf.terminate()
 
@@ -119,7 +120,7 @@ def measure(ctl, case, n, name, url):
         if opened and not cleared and gone(): cleared = time.time(); patch_node("victim", {"metadata": {"annotations": {"zonal.lab/notice": None, "zonal.lab/counted": None}}})
         if cleared:
             temp, pol = get("deploy", "query-a-temp"), get("reclaimpolicy", "fare")
-            state = {"budget": get("pdb", "query-a")["spec"] == BASE["pdb"], "pool": json.loads(sh("kubectl", "get", "nodepool", "app", "-o", "json"))["spec"]["disruption"]["budgets"] == BASE["pool"],
+            state = {"budget": (get("pdb", "query-a") or {}).get("spec") == (None if case == "delete" else BASE["pdb"]), "pool": json.loads(sh("kubectl", "get", "nodepool", "app", "-o", "json"))["spec"]["disruption"]["budgets"] == BASE["pool"],
                      "temporary": (temp or {}).get("spec", {}).get("replicas", 0) == 0, "ready9": sum(ok(p) and not p["metadata"].get("deletionTimestamp") for p in items("pods", "-l", "app=fare,role=main")) == 9,
                      "status": ctl == "G" or (pol is None if case == "delete" else pol is not None and not any(w.get("displaced") for w in pol["status"]["workloads"]))}
             if all(state.values()): done = time.time(); break

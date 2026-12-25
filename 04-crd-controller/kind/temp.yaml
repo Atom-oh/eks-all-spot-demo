@@ -1,8 +1,13 @@
+# What part 1 keeps standing for its controller. The controller of ReclaimPolicy makes both objects itself.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: query-a, namespace: fare}
+spec: {maxUnavailable: 25%, selector: {matchLabels: {app: fare, svc: query, zone-key: a, role: main}}}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: guard, namespace: fare}
 ---
-# What part 1 keeps standing for its controller. ReclaimPolicy makes this Deployment itself, and only when it is needed.
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: query-a-temp, namespace: fare, labels: {app: fare, svc: query}}

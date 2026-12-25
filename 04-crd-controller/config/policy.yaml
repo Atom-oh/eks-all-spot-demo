@@ -6,4 +6,4 @@ spec:
   preStopSeconds: 10
   temporaryPodsPrefer: [on-demand]
   workloads:
-    - {deployment: query-a, longestRequestSeconds: 50}
+    - {deployment: query-a, longestRequestSeconds: 50, maxUnavailable: 25%}

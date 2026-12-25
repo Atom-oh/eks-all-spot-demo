@@ -1,0 +1,19 @@
+## as it is
+reclaimpolicy.demo.lab/try created (server dry run)
+
+## a request of 110 seconds does not fit into the notice
+The ReclaimPolicy "try" is invalid: spec: Invalid value: preStopSeconds + longestRequestSeconds + 5 must stay below the 120 seconds that a Spot notice gives
+
+## an unknown capacity type
+The ReclaimPolicy "try" is invalid: 
+* spec.temporaryPodsPrefer[0]: Unsupported value: "reserved": supported values: "spot", "on-demand"
+* <nil>: Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation
+
+## no workload
+The ReclaimPolicy "try" is invalid: spec.workloads: Invalid value: 0: spec.workloads in body should have at least 1 items
+
+## a number written as text
+The ReclaimPolicy "try" is invalid: 
+* spec.preStopSeconds: Invalid value: "string": spec.preStopSeconds in body must be of type integer: "string"
+* <nil>: Invalid value: null: some validation rules were not checked because the object was invalid; correct the existing errors to complete validation
+
