@@ -23,6 +23,7 @@ scripts/01-infra.sh && scripts/02-tunnel.sh start && scripts/03-platform.sh
 02-locality/deploy.sh up
 
 source scripts/lib.sh; lab_env; set +e
+mv 02-locality/results 02-locality/results.published   # 결과가 있는 회차는 건너뛰므로 옮겨 둔다
 python3 02-locality/measure.py batch even     # 약 32분
 python3 02-locality/measure.py batch skew     # 약 48분
 python3 02-locality/measure.py istiod         # 35분
@@ -42,5 +43,5 @@ scripts/99-down.sh
 
 - 클라이언트는 놀고 있는 연결을 호스트당 4,000개까지 유지한다(`app/main.go`의 `MaxIdleConnsPerHost`, Go 기본값은 2). `plain` 경로에서 한 Pod에 요청이 몰리는 정도는 이 값에 달려 있을 수 있다.
 - `even-off-3`과 `even-off-4`의 `plain` 바이트는 검산 기준(100~120%)에 못 미쳐 판정에 쓰지 않았다.
-- `inflight_per_pod`는 `even-on-1`, `even-on-2`, `even-on-3`, `even-off-2`에만 있다.
-- 비용은 2.5시간에 약 $4로 추정한다(2026-12-25). `scripts/06-cost.sh`의 시간당 요금 $2.84에 AZ 간 통신, NAT 처리, 로그를 약 $1로 어림해 더한 값이다. 청구서로 확인하지 않았다.
+- `inflight_per_pod`는 `even-on-1`, `even-on-2`, `even-on-3`, `even-off-2`에만 있다. p99가 튄 회차를 조사하려고 이 4회만 읽었고, 나머지는 클러스터를 지운 뒤라 채우지 못했다. `inflight.py`는 그때 쓴 명령을 나중에 정리한 것이라 파일째 실행해 보지는 않았다.
+- 비용은 2.5시간에 약 $4로 추정한다(2026-12-25). 2.46시간 동안 쓴 자원의 요금 합계 $2.84(`scripts/06-cost.sh`)에 AZ 간 통신, NAT 처리, 로그를 약 $1로 어림해 더한 값이다. 청구서로 확인하지 않았다.
