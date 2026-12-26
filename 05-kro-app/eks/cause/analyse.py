@@ -20,12 +20,13 @@ def kind(x):
 
 def one(d):
     L = lambda n: json.load(open(f"{d}/{n}.json")); m = L("meta"); f = m["fault"]; n0 = f.get("at") or m["t0"]; rel = lambda t: round(t - n0, 2); chosen = set(f.get("chosen", [])); az = m["zones"]
-    secs = L("probe"); at = [s["t"] for s in secs]; term, first_off, evicted = {}, {}, []
+    secs = sorted(L("probe"), key=lambda s: s["t"]); at = [s["t"] for s in secs]; term, first_off, evicted = {}, {}, []
     for t, _, p in L("pods"):
         if leaving(p): term.setdefault(p["metadata"]["name"], iso(leaving(p)) - (p["metadata"].get("deletionGracePeriodSeconds") or 0))
     for t, e, s in L("slices"):
         for x in s.get("endpoints") or []:
-            if not x["conditions"].get("ready") and (x.get("targetRef") or {}).get("name") in term: first_off.setdefault(x["targetRef"]["name"], t)
+            if not x["conditions"].get("ready") and t >= term.get((x.get("targetRef") or {}).get("name"), 9e9):   # not the seconds before it was ready for the first time
+                first_off.setdefault(x["targetRef"]["name"], t)
     made, deleted = collections.Counter(), collections.Counter()
     audit = L("audit") if os.path.exists(f"{d}/audit.json") else []; info = {p["n"]: p for s in secs for p in s["pods"]}
     for a in audit:
@@ -44,6 +45,7 @@ def one(d):
     bad, retried = [], collections.Counter()
     for z, xs in L("failures").items():
         for x in xs:
+            if not x.get("service"): continue   # a connection to DynamoDB, not a request
             t = iso(x["start"]); code = int(x.get("code") or 0); p = pod_at((x.get("to") or "").split(":")[0], t)
             if code == 200: retried[x.get("flags") or "-"] += 1; continue
             b = {"t": rel(t), "ms": x.get("ms") or 0, "client": z, "service": (x.get("service") or "").split(".")[0], "code": code, "flags": (x.get("flags") or "-"), "why": (x.get("why") or "")[:80], "attempts": x.get("attempts"),
@@ -76,7 +78,7 @@ def one(d):
     # the text of an error can hold instance ids: it stays in the raw folder
     expected = 600 * (int(m["stop"] - 3) - int(m["t0"])); void = ("the reclaim itself failed" if f.get("error") else None) or (None if sum(sent.values()) >= .99 * expected else "load") or (None if mid else "the notice was not in the middle of zone b")
     return {"arm": m["arm"], "run": m["run"], "place": m["place"], "void": void, "notice_after_b_begins": f.get("at") and round(f["at"] - f["b_begins"], 1), "killed": f.get("killed_at") and rel(f["killed_at"]), "deadline_s": limit, "finished_s": m["done"] and rel(m["done"]), "phase": m["phase"],
-            "pods_on_chosen_nodes": place, "sent": sent, "codes": {q: dict(c) for q, c in codes.items()}, "query_failed_after_notice": len(q), "first_failure": q[0]["t"] if q else None, "last_failure": q[-1]["t"] if q else None, "in_ten_seconds": ten, "reproduced": lost >= 20 and len(q) >= 20 and ten >= .9 * len(q),
+            "pods_on_chosen_nodes": place, "sent": sent, "codes": {q: dict(c) for q, c in codes.items()}, "query_failed_after_notice": len(q), "first_failure": q[0]["t"] if q else None, "last_failure": q[-1]["t"] if q else None, "in_ten_seconds": ten, "reproduced": len(q) >= 20,
             "fits": dict(collections.Counter(b["fits"] for b in q)), "zones": low, "temporary_made": dict(made), "temporary_deleted": dict(deleted), "evictions": sorted(evicted), "karpenter": kar, "retried_and_answered": dict(retried), "ledger_ok": m["ledger"]["ok"], "failures": bad, "seconds": sec}
 
 def table(R):

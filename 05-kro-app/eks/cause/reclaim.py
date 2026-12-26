@@ -13,7 +13,7 @@ ARMS = {"before": {"image": "reclaim-before"},                      # the contro
         "deadline": {"image": "reclaim-before", "long": 70},        # like before, but the last moment to move a query Pod is 35 s after the notice, not 55 s
         "no-kill": {"image": "reclaim-before", "kill": False},      # like before, but nobody kills the two controllers
         "dry": {"image": "reclaim-after"}}                          # everything but the notice, to see that the records are complete
-SEED, NOTICE_AFTER, MOST, BUDGET = 20261226, 13, 13, 14.0
+SEED, MOST, BUDGET = 20261226, 13, 14.0
 def order():
     """Every block has each of its arms once, in a random order."""
     r, out = random.Random(SEED), []
@@ -45,8 +45,9 @@ def refuse_unless_safe(ids):
     if len(L) != 3 or len({i["Placement"]["AvailabilityZone"] for i in L}) != 3: raise PermissionError("not one node in each of three zones")
     spot = [n for n in fare.nodes() if fare.lab(n, "karpenter.sh/capacity-type") == "spot"]
     if len(spot) <= 3: raise PermissionError(f"these would be all {len(spot)} Spot nodes")
-def reclaim(f, begin, kill, dry):
-    """Everything slow happens before the moment of the notice: choose, check, tag, copy the template. Nothing carries the tag afterwards."""
+def reclaim(f, begins, kill, dry):
+    """Everything slow happens while zone a is watched: choose, check, tag, copy the template, check again. FIS itself needs about 13 s from
+    the request to the notice, so the request goes out with the first new Pod in zone b. Nothing carries the tag afterwards."""
     f["chosen"], ids, f["pods_on_them"] = fare.choose(1); left = strike.tagged()
     if left: raise strike.Refused(f"{len(left)} instances still carry the tag of another run")
     value, mine = f"run-{int(time.time())}-cause", None
@@ -54,7 +55,7 @@ def reclaim(f, begin, kill, dry):
         refuse_unless_safe(ids)
         sh("aws", "ec2", "create-tags", "--region", E["AWS_REGION"], "--resources", *ids, "--tags", f"Key={strike.TAG},Value={value}")
         mine = strike.copy_of(fare.NF["reclaim"], value); strike.verify(ids, value)
-        f["prepared_at"] = time.time(); time.sleep(max(0, begin + NOTICE_AFTER - time.time()))
+        f["prepared_at"] = time.time(); time.sleep(8); refuse_unless_safe(ids); f["b_begins"] = begin = P5.wait(begins, 120, "the first new Pod in zone b", .1)
         if dry: f["at"] = time.time(); return
         open(f"{E['WORK']}/strikes.txt", "a").write(f"{int(time.time())}\n")
         exp, f["at"] = fare.experiment(mine)
@@ -80,12 +81,12 @@ def measure(arm, n, dry=False):
     if old != "v1": raise SystemExit(f"starts from {old}, not v1")
     W = {x: P5.Watch(*a) for x, a in {"pods": ("pods", "-l", "app=fare"), "zonerollout": ("zonerollout", "fare"), "policy": ("reclaimpolicy", "fare"), "deployments": ("deploy", "-l", "app=fare"), "nodes": ("nodes", "-l", "zonal.lab/pool=app"), "slices": ("endpointslices", "-l", "kubernetes.io/service-name in (query,book)"), "budgets": ("pdb",), "pool": ("nodepool", "app")}.items()}
     time.sleep(4); t0 = time.time(); P5.want("v2"); log("==", arm, n, "v1 -> v2"); f, th, done = {}, None, None
-    def fault(begin):
-        try: reclaim(f, begin, ARMS[arm].get("kill", True), dry)
+    def begins(): return next((t for t, _, p in list(W["pods"].log) if t >= t0 and p["metadata"]["labels"].get("role") == "main" and p["metadata"]["labels"].get("zone-key") == "b" and p["metadata"]["labels"]["version"] == "v2"), None)
+    def fault():
+        try: reclaim(f, begins, ARMS[arm].get("kill", True), dry)
         except BaseException as e: f["error"] = repr(e)[:300]; log("FAULT FAILED", f["error"])
     while time.time() < t0 + 1200:
-        if not th and (b := next((t for t, _, p in list(W["pods"].log) if t >= t0 and p["metadata"]["labels"].get("role") == "main" and p["metadata"]["labels"].get("zone-key") == "b" and p["metadata"]["labels"]["version"] == "v2"), None)):
-            f["b_begins"] = b; th = threading.Thread(target=fault, args=(b,), daemon=True); th.start()
+        if not th and any(t >= t0 and (o.get("status") or {}).get("phase") == "Soaking" for t, _, o in list(W["zonerollout"].log)): th = threading.Thread(target=fault, daemon=True); th.start()
         try: s = P5.get("spotapp", "fare").get("status", {})
         except (RuntimeError, ValueError): continue
         if s.get("phase") == "Stable" and s["versions"]["c"] == "v2" and P5.runs("v2") or s.get("phase") == "RolledBack": done = time.time(); break
@@ -129,7 +130,8 @@ if __name__ == "__main__":
         spent = json.loads(sh("python3", f"{HERE}/../../../scripts/06-cost.py", "total", t=90))["total_usd"]
         if spent + 1.5 > BUDGET: raise SystemExit(f"stops before {arm} {n}: {spent} USD spent")
         log("spent", spent, "USD, reclaims so far", strikes()); prepare(arm); up = time.time(); P5.account_ok()
-        if last: audit(*last)
+        for x in sorted(os.listdir(RAW)):
+            if not os.path.exists(f"{RAW}/{x}/audit.json"): audit(*x.rsplit("-", 1))
         time.sleep(max(0, up + 540 - time.time()))   # as long without load for the first run as for the others
-        measure(arm, n); last = (arm, n)
+        measure(arm, n); last = arm, n
     P5.account_ok(); audit(*last)
