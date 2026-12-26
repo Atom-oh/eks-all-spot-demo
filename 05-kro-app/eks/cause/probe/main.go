@@ -1,4 +1,4 @@
-// probe looks at every Pod of the application once a second, from inside the cluster, for the runs of ../run.py.
+// probe looks at every Pod of the application once a second, from inside the cluster, for the runs of ../reclaim.py.
 //
 //	probe node   on every application node: CPU used so far by each Pod, from the cgroups of the node (read-only)
 //	probe pods   once: is the Pod ready, is it leaving, requests in flight, answers so far, CPU so far

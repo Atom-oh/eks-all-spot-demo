@@ -107,7 +107,7 @@ kind에는 메시, 원장(DynamoDB), 실제 Spot 노드가 없다. EKS에서는 
 | `deadline` | 고치기 전 | 조회의 `longestRequestSeconds` 50 → 70. 마감이 통지 55초 뒤에서 35초 뒤로 당겨진다 | 3 |
 | `no-kill` | 고치기 전 | 두 제어기를 강제로 지우지 않는다 | 2 |
 
-- 순서는 블록(before·after / 넷 모두 / 넷 모두 / deadline)마다 난수로 섞는다. 씨앗 20261226의 순서는 after, before, no-kill, deadline, after, before, after, deadline, before, no-kill, deadline이다(`run.py order`).
+- 순서는 블록(before·after / 넷 모두 / 넷 모두 / deadline)마다 난수로 섞는다. 씨앗 20261226의 순서는 after, before, no-kill, deadline, after, before, after, deadline, before, no-kill, deadline이다(`reclaim.py order`).
 - 시작을 같게 한다. 회차마다 앱을 지워 앱 노드를 0대로 만들고, v1을 새로 배포해 CloudTrail을 기다리는 15분 동안 부하 없이 둔다(1회차도 새로 배포하고 15분 뒤였다). 언제나 v1에서 v2로 올린다.
 - 통지는 AZ b에 새 Pod가 처음 생기고 13초 뒤에 요청한다. 5편은 준비가 길어 22초쯤이었고 4회차는 그 때문에 빗나갔다. 이번에는 태그와 템플릿을 미리 만든다. 통지 6초 뒤 두 제어기의 Pod를 강제로 지운다.
 - 노드는 5편처럼 AZ마다 앱 Pod가 가장 많은 Spot 노드를 고른다. 고른 노드에 있던 조회 Pod의 수를 회차마다 적는다.

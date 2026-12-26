@@ -1,4 +1,4 @@
-# What the runs of run.py need to see and part 5 did not record. Nothing here changes the application or its traffic.
+# What the runs of reclaim.py need to see and part 5 did not record. Nothing here changes the application or its traffic.
 apiVersion: v1
 kind: Namespace
 metadata: {name: probe}
