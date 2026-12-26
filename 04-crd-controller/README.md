@@ -15,6 +15,8 @@ Spot 회수를 어떻게 처리할지 `ReclaimPolicy`로 선언하고, 제어기
 | `kind/run.py` | 회수를 절반 진행하고 제어기를 죽인 뒤 바깥에서 지켜본다 |
 | `CRITERIA.md` | 재기 전에 정한 질문, 조건, 합격 기준과 그 뒤의 변경 기록 |
 
+임시 Deployment에는 **Pod를 고르는 데 쓰는 라벨만** 복사한다. 처음에는 라벨을 모두 복사했고, 이 제어기를 kro가 만든 Deployment와 함께 쓰자 kro의 소속 라벨까지 따라가 kro가 임시 Deployment를 지웠다. EKS에서 다시 재니 이 결함이 회수 중 요청 실패의 원인이었다([5편의 재시험](../05-kro-app/README.md#회수-1회차의-실패는-왜-났나-재시험-2026-12-26)).
+
 ## 실행
 
 Docker, Go 1.26, kubectl, Helm, [kind](https://kind.sigs.k8s.io/) 0.33, AWS CLI, Python 3이 필요하다. AWS CLI는 클러스터 안의 SQS 호환 서버(moto)에 메시지를 넣는 데만 쓴다. kubeconfig는 `kind/.work`에만 만들고 `~/.kube/config`는 건드리지 않는다.

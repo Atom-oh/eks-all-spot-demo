@@ -73,19 +73,24 @@ def one(d):
     limit = 35 if m["arm"] == "deadline" else 55
     for z in "abc":
         w = [r["ready"][z] for r in sec if limit - 2 <= r["t"] <= limit + 12]; low[z] = {"ready_at_deadline": next((r["ready"][z] for r in reversed(sec) if r["t"] <= limit - 1), None), "fewest_in_12s": min(w, default=None), "failed": sum(b["client"] == z for b in q)}
+    left = [[v for n, v in r["pods"].items() if "query-" in n] for r in sec if limit <= r["t"] <= limit + 45]   # every query Pod, the canary too: 540 requests/s need 5.4 of them
+    every = {"fewest_ready": min((sum(v[4] == "ready" for v in x) for x in left), default=None), "longest_queue": int(max((v[0] for x in left for v in x), default=0)), "refused_by_the_app": 0}
+    for n in {p["n"] for s in secs for p in s["pods"] if p["s"] == "query"}:   # the counter of each Pod; one that was not there at the notice started from 0
+        v = [(rel(s["t"]), p["shed"]) for s in secs for p in s["pods"] if p["n"] == n and p["shed"] >= 0 and rel(s["t"]) <= 120]
+        if v: every["refused_by_the_app"] += int(v[-1][1] - max((x for t, x in v if t <= 0), default=0))
     kar = [[rel(iso(x["time"])), x["message"][:60]] for x in L("karpenter") if any(w in x["message"] for w in ("interruption message", "tainted node", "disrupting node", "deleted node"))]
     b_old = [term[p["n"]] for p in info.values() if p["z"] == "b" and p["r"] == "main" and p["v"] == "v1" and p["n"] in term]; mid = bool(f.get("at")) and f["b_begins"] <= f["at"] <= max(b_old, default=0)
     # the text of an error can hold instance ids: it stays in the raw folder
     expected = 600 * (int(m["stop"] - 3) - int(m["t0"])); void = ("the reclaim itself failed" if f.get("error") else None) or (None if sum(sent.values()) >= .99 * expected else "load") or (None if mid else "the notice was not in the middle of zone b")
     return {"arm": m["arm"], "run": m["run"], "place": m["place"], "void": void, "notice_after_b_begins": f.get("at") and round(f["at"] - f["b_begins"], 1), "killed": f.get("killed_at") and rel(f["killed_at"]), "deadline_s": limit, "finished_s": m["done"] and rel(m["done"]), "phase": m["phase"],
             "pods_on_chosen_nodes": place, "sent": sent, "codes": {q: dict(c) for q, c in codes.items()}, "query_failed_after_notice": len(q), "first_failure": q[0]["t"] if q else None, "last_failure": q[-1]["t"] if q else None, "in_ten_seconds": ten, "reproduced": len(q) >= 20,
-            "fits": dict(collections.Counter(b["fits"] for b in q)), "zones": low, "temporary_made": dict(made), "temporary_deleted": dict(deleted), "evictions": sorted(evicted), "karpenter": kar, "retried_and_answered": dict(retried), "ledger_ok": m["ledger"]["ok"], "failures": bad, "seconds": sec}
+            "fits": dict(collections.Counter(b["fits"] for b in q)), "zones": low, "all_zones": every, "temporary_made": dict(made), "temporary_deleted": dict(deleted), "evictions": sorted(evicted), "karpenter": kar, "retried_and_answered": dict(retried), "ledger_ok": m["ledger"]["ok"], "failures": bad, "seconds": sec}
 
 def table(R):
-    out = ["| 순서 | 조건 | 회차 | 고른 노드의 조회 Pod a/b/c | 조회 실패 / 보낸 조회 | 예매 실패 | 실패 시각(통지 뒤, 초) | 503 거절 / 그 밖 | 마감 뒤 가장 적은 Ready 조회 Pod a/b/c | 임시 Deployment 생성 | kro가 지운 수 | 재현 |", "|---:|---|---:|---|---:|---:|---|---|---|---:|---:|---|"]
+    out = ["| 순서 | 조건 | 회차 | 고른 노드의 조회 Pod a/b/c | 조회 실패 / 보낸 조회 | 예매 실패 | 실패 시각(통지 뒤, 초) | 503 거절 / 그 밖 | 마감 뒤 가장 적은 Ready 조회 Pod a/b/c | 세 AZ와 canary를 합쳐 가장 적을 때 | 임시 Deployment 생성 | kro가 지운 수 | 재현 |", "|---:|---|---:|---|---:|---:|---|---|---|---:|---:|---:|---|"]
     for r in sorted(R, key=lambda r: r["place"]):
         bad = lambda q: sum(v for c, v in r["codes"][q].items() if c != "200"); full = r["fits"].get("full", 0)
-        out.append(f"| {r['place']} | {r['arm']} | {r['run']} | {'/'.join(str(r['pods_on_chosen_nodes'][z]['query']) for z in 'abc')} | {bad('query'):,} / {r['sent']['query']:,} | {bad('book')} | {'-' if r['first_failure'] is None else '%.1f~%.1f' % (r['first_failure'], r['last_failure'])} | {full} / {r['query_failed_after_notice'] - full} | {'/'.join(str(r['zones'][z]['fewest_in_12s']) for z in 'abc')} | {sum(r['temporary_made'].values()):,} | {sum(v for q, v in r['temporary_deleted'].items() if q.endswith('by kro')):,} | {'무효: ' + r['void'] if r['void'] else '예' if r['reproduced'] else '아니오'} |")
+        out.append(f"| {r['place']} | {r['arm']} | {r['run']} | {'/'.join(str(r['pods_on_chosen_nodes'][z]['query']) for z in 'abc')} | {bad('query'):,} / {r['sent']['query']:,} | {bad('book')} | {'-' if r['first_failure'] is None else '%.1f~%.1f' % (r['first_failure'], r['last_failure'])} | {full} / {r['query_failed_after_notice'] - full} | {'/'.join(str(r['zones'][z]['fewest_in_12s']) for z in 'abc')} | {r['all_zones']['fewest_ready']} | {sum(r['temporary_made'].values()):,} | {sum(v for q, v in r['temporary_deleted'].items() if q.endswith('by kro')):,} | {'무효' if r['void'] else '예' if r['reproduced'] else '아니오'} |")
     return "\n".join(out)
 if __name__ == "__main__":
     raw, out = sys.argv[1:3]; os.makedirs(out, exist_ok=True)
