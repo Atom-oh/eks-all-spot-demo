@@ -128,7 +128,8 @@ if __name__ == "__main__":
         if os.path.exists(f"{RAW}/{arm}-{n}/meta.json"): continue
         spent = json.loads(sh("python3", f"{HERE}/../../../scripts/06-cost.py", "total", t=90))["total_usd"]
         if spent + 1.5 > BUDGET: raise SystemExit(f"stops before {arm} {n}: {spent} USD spent")
-        log("spent", spent, "USD, reclaims so far", strikes()); prepare(arm); P5.account_ok()
+        log("spent", spent, "USD, reclaims so far", strikes()); prepare(arm); up = time.time(); P5.account_ok()
         if last: audit(*last)
+        time.sleep(max(0, up + 540 - time.time()))   # as long without load for the first run as for the others
         measure(arm, n); last = (arm, n)
     P5.account_ok(); audit(*last)
