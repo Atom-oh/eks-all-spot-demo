@@ -1,0 +1,76 @@
+# What the runs of run.py need to see and part 5 did not record. Nothing here changes the application or its traffic.
+apiVersion: v1
+kind: Namespace
+metadata: {name: probe}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: probe, namespace: probe}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: lab-probe}
+rules: [{apiGroups: [""], resources: [pods], verbs: [list]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: probe, namespace: fare}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab-probe}
+subjects: [{kind: ServiceAccount, name: probe, namespace: probe}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: probe, namespace: probe}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab-probe}
+subjects: [{kind: ServiceAccount, name: probe, namespace: probe}]
+---
+# CPU of every Pod, once a second. It only reads the cgroup files of the node.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: probe-node, namespace: probe}
+spec:
+  selector: {matchLabels: {app: probe-node}}
+  template:
+    metadata: {labels: {app: probe-node}}
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {zonal.lab/pool: app}
+      tolerations: [{operator: Exists}]
+      containers:
+        - name: probe
+          image: ${IMAGE}:probe
+          args: [node]
+          volumeMounts: [{name: cgroup, mountPath: /host/cgroup, readOnly: true}]
+          resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {memory: 64Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+      volumes: [{name: cgroup, hostPath: {path: /sys/fs/cgroup, type: Directory}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: probe-pods, namespace: probe}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: probe-pods}}
+  template:
+    metadata: {labels: {app: probe-pods}}
+    spec:
+      serviceAccountName: probe
+      nodeSelector: {zonal.lab/pool: system}
+      containers:
+        - name: probe
+          image: ${IMAGE}:probe
+          args: [pods]
+          readinessProbe: {httpGet: {path: /readyz, port: 9102}}
+          resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65532, capabilities: {drop: [ALL]}}
+---
+# One line for every request that did not get a 200 at the first attempt, written by the proxy of the load client.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata: {name: failures, namespace: fare}
+spec:
+  selector: {matchLabels: {app: load}}
+  accessLogging:
+    - providers: [{name: failures}]
+      filter: {expression: "!has(response.code) || response.code != 200 || (has(upstream.request_attempt_count) && upstream.request_attempt_count > 1)"}

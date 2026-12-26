@@ -29,13 +29,21 @@ resource "aws_eks_cluster" "this" {
     endpoint_private_access = true
     endpoint_public_access  = false
   }
+  enabled_cluster_log_types = var.audit_log ? ["audit"] : []
   kubernetes_network_config { ip_family = "ipv4" } # fixed at creation; IPv6 egress can be added later
   access_config {
     authentication_mode                         = "API"
     bootstrap_cluster_creator_admin_permissions = true
   }
   upgrade_policy { support_type = "STANDARD" }
-  depends_on = [aws_iam_role_policy_attachment.cluster]
+  depends_on = [aws_iam_role_policy_attachment.cluster, aws_cloudwatch_log_group.audit]
+}
+
+# Who created and deleted what, with the time of the API server. Made here and not by EKS, so that it goes with the rest.
+resource "aws_cloudwatch_log_group" "audit" {
+  count             = var.audit_log ? 1 : 0
+  name              = "/aws/eks/${var.name}/cluster"
+  retention_in_days = 1
 }
 
 # Nodes use the cluster security group that EKS creates (it only admits itself). Karpenter finds it by this tag.

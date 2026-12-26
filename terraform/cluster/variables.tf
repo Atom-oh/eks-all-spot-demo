@@ -50,6 +50,12 @@ variable "flow_logs" {
   description = "VPC flow logs of the new subnets only, to S3. Turn on for the traffic cost measurement."
 }
 
+variable "audit_log" {
+  type        = bool
+  default     = false
+  description = "Audit log of the API server to CloudWatch Logs. Only for the runs that ask who deleted something: it is billed by volume."
+}
+
 variable "ignore_tag_keys" {
   type        = list(string)
   default     = []
