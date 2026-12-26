@@ -27,6 +27,11 @@ def one(d):
         for x in s.get("endpoints") or []:
             if not x["conditions"].get("ready") and t >= term.get((x.get("targetRef") or {}).get("name"), 9e9):   # not the seconds before it was ready for the first time
                 first_off.setdefault(x["targetRef"]["name"], t)
+    moves, was = [], {}   # when a Pod came on and went off the list of endpoints
+    for t, e, s in L("slices"):
+        now = {} if e == "DELETED" else {(x.get("targetRef") or {}).get("name"): bool(x["conditions"].get("ready")) for x in s.get("endpoints") or []}
+        old = was.get(s["metadata"]["name"], {}); was[s["metadata"]["name"]] = now
+        moves += [[rel(t), n, "on" if now.get(n) else "off"] for n in sorted(filter(None, {*now, *old})) if bool(now.get(n)) != bool(old.get(n)) and -120 <= rel(t) <= 180]
     made, deleted = collections.Counter(), collections.Counter()
     audit = L("audit") if os.path.exists(f"{d}/audit.json") else []; info = {p["n"]: p for s in secs for p in s["pods"]}
     for a in audit:
@@ -84,7 +89,7 @@ def one(d):
     expected = 600 * (int(m["stop"] - 3) - int(m["t0"])); void = ("the reclaim itself failed" if f.get("error") else None) or (None if sum(sent.values()) >= .99 * expected else "load") or (None if mid else "the notice was not in the middle of zone b")
     return {"arm": m["arm"], "run": m["run"], "place": m["place"], "void": void, "notice_after_b_begins": f.get("at") and round(f["at"] - f["b_begins"], 1), "killed": f.get("killed_at") and rel(f["killed_at"]), "deadline_s": limit, "finished_s": m["done"] and rel(m["done"]), "phase": m["phase"],
             "pods_on_chosen_nodes": place, "sent": sent, "codes": {q: dict(c) for q, c in codes.items()}, "query_failed_after_notice": len(q), "first_failure": q[0]["t"] if q else None, "last_failure": q[-1]["t"] if q else None, "in_ten_seconds": ten, "reproduced": len(q) >= 20,
-            "fits": dict(collections.Counter(b["fits"] for b in q)), "zones": low, "all_zones": every, "temporary_made": dict(made), "temporary_deleted": dict(deleted), "evictions": sorted(evicted), "karpenter": kar, "retried_and_answered": dict(retried), "ledger_ok": m["ledger"]["ok"], "failures": bad, "seconds": sec}
+            "fits": dict(collections.Counter(b["fits"] for b in q)), "zones": low, "all_zones": every, "temporary_made": dict(made), "temporary_deleted": dict(deleted), "evictions": sorted(evicted), "karpenter": kar, "endpoints": moves, "retried_and_answered": dict(retried), "ledger_ok": m["ledger"]["ok"], "failures": bad, "seconds": sec}
 
 def table(R):
     out = ["| 순서 | 조건 | 회차 | 고른 노드의 조회 Pod a/b/c | 조회 실패 / 보낸 조회 | 예매 실패 | 실패 시각(통지 뒤, 초) | 503 거절 / 그 밖 | 마감 뒤 가장 적은 Ready 조회 Pod a/b/c | 세 AZ와 canary를 합쳐 가장 적을 때 | 임시 Deployment 생성 | kro가 지운 수 | 재현 |", "|---:|---|---:|---|---:|---:|---|---|---|---:|---:|---:|---|"]
